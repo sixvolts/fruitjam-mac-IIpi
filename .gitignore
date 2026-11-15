@@ -1,0 +1,20 @@
+# Build output
+build/
+build_*/
+picotool
+src/mac030/build/
+tests/remote_bootsel_test
+*.log
+.DS_Store
+
+# Apple's ROM and disks never enter git: patched ROMs (rom030.uf2 and
+# rom030.bin) and disk images stay on your machine
+*.img
+*.bin
+rom030.*
+!src/mac030/rom030.c
+!src/mac030/rom030.h
+
+# Recordings stay out of git, except the built-in Mac II startup chime
+*.wav
+!src/mac030/StartupMacII.wav
