@@ -223,6 +223,11 @@ private:
 	uint8 palette[256 * 3];      // Color palette, 256 entries, RGB
 
 	bool luminance_mapping;      // Luminance mapping on/off
+#if MAC030
+	bool rom_gray_pending;       // mac030: the ROM's boot SetGray is still to come
+	bool main_device_type_pending;	// mac030: MainDevice still needs gdDevType set
+	void fix_main_device_type(void);
+#endif
 	bool interrupts_enabled;     // VBL interrupts on/off
 	bool dm_present;             // We received a GetVideoParameters call, so the Display Manager seems to be present
 

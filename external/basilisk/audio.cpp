@@ -68,6 +68,9 @@ void AudioReset(void)
 	// had the audio interrupt call the dead mixer after a Restart
 	AudioStatus.mixer = 0;
 	AudioStatus.num_sources = 0;
+#if MAC030
+	mac030_audio_reset();	// the board's pending block request goes too
+#endif
 }
 
 

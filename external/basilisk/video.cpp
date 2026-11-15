@@ -485,6 +485,10 @@ int16 monitor_desc::driver_open(void)
 
 	// Init local variables
 	luminance_mapping = false;
+#if MAC030
+	rom_gray_pending = true;
+	main_device_type_pending = false;
+#endif
 	interrupts_enabled = false;
 	current_apple_mode = preferred_apple_mode = depth_to_apple_mode(current_mode->depth);
 	current_id = preferred_id = current_mode->resolution_id;
@@ -522,12 +526,37 @@ int16 VideoDriverOpen(uint32 pb, uint32 dce)
 }
 
 
+#if MAC030
+/*
+ *  mac030: once the ROM has made the main screen's GDevice (MainDevice), mark
+ *  it as a colour device (gdDevType, bit 0 of gdFlags), which NewGDevice left
+ *  clear for mode 0x80
+ */
+
+void monitor_desc::fix_main_device_type(void)
+{
+	if (!main_device_type_pending)
+		return;
+	uint32 gdh = ReadMacInt32(0x8a4);	// MainDevice
+	if (!gdh)
+		return;
+	uint32 gdp = ReadMacInt32(gdh);
+	if (!gdp)
+		return;
+	WriteMacInt16(gdp + 20, ReadMacInt16(gdp + 20) | 1);	// gdFlags |= gdDevType
+	main_device_type_pending = false;
+}
+#endif
+
 /*
  *  Driver Control() routine
  */
 
 int16 monitor_desc::driver_control(uint16 code, uint32 param, uint32 dce)
 {
+#if MAC030
+	fix_main_device_type();
+#endif
 	switch (code) {
 
 		case cscSetMode: {		// Set color depth
@@ -667,6 +696,20 @@ int16 monitor_desc::driver_control(uint16 code, uint32 param, uint32 dce)
 
 		case cscSetGray:		// Enable/disable luminance mapping
 			D(bug(" SetGray %02x\n", ReadMacInt8(param + csMode)));
+#if MAC030
+			/* mac030: the ROM's NewGDevice takes mode 0x80 for 1-bit and so
+			 * marks the screen as grays, but here 0x80 is 8-bit (deepest
+			 * first, above).  Ignore that first request, made while the ROM
+			 * sets up the screen; the System's 'scrn' settings and Monitors
+			 * set grays later if the user chose them. */
+			if (rom_gray_pending) {
+				rom_gray_pending = false;
+				if (ReadMacInt8(param + csMode) != 0 && current_mode->depth == VDEPTH_8BIT) {
+					main_device_type_pending = true;
+					return noErr;
+				}
+			}
+#endif
 			luminance_mapping = ReadMacInt8(param + csMode) != 0;
 			return noErr;
 
@@ -739,6 +782,9 @@ int16 VideoDriverControl(uint32 pb, uint32 dce)
 
 int16 monitor_desc::driver_status(uint16 code, uint32 param)
 {
+#if MAC030
+	fix_main_device_type();
+#endif
 	switch (code) {
 
 		case cscGetMode:			// Get current color depth

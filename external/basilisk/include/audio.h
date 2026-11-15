@@ -41,6 +41,9 @@ extern int16 SoundInClose(uint32 pb, uint32 dce);
 extern void AudioInit(void);
 extern void AudioExit(void);
 extern void AudioReset(void);
+#if MAC030
+extern void mac030_audio_reset(void);	// audio_board.cpp
+#endif
 
 extern void AudioInterrupt(void);
 

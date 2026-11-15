@@ -59,6 +59,12 @@ void AudioExit(void)
 	audio_open = false;
 }
 
+/* At a Mac reset: the old System's request (and INTFLAG_AUDIO) are dropped */
+void mac030_audio_reset(void)
+{
+	block_requested = false;
+}
+
 /* Called every CPU slice (basilisk_glue.cpp): whether to raise INTFLAG_AUDIO */
 bool mac030_audio_want_block(void)
 {

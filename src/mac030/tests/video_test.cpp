@@ -47,6 +47,31 @@ int main(void)
 	VideoMonitors[0]->set_palette(pal, 256);
 	CHECK(mac030_scan.lut[0] == 0xF800);
 
+	/* The ROM's boot NewGDevice treats mode 0x80 as 1-bit and asks for grays;
+	 * the driver ignores that first request, then honours the System's */
+	{
+		static uint8 ram[0x10000], scratch[MEMMAP_SCRATCH_SIZE], fakerom[0x1000];
+		memmap_t mm = { ram, fakerom, scratch, NULL, sizeof ram, sizeof fakerom };
+		memmap_init(&mm);
+		monitor_desc *dm = VideoMonitors[0];
+		const uint32 pb = 0x1000;	/* csMode is the first byte */
+		dm->driver_open();
+		WriteMacInt8(pb, 1);
+		CHECK(dm->driver_control(6, pb, 0) == 0);	/* cscSetGray on, from the ROM */
+		CHECK(dm->driver_status(6, pb) == 0 && ReadMacInt8(pb) == 0);	/* cscGetGray: still colour */
+		/* ... and once the ROM has made MainDevice, it is marked colour (gdDevType) */
+		WriteMacInt32(0x8a4, 0x2000); WriteMacInt32(0x2000, 0x2100); WriteMacInt16(0x2100 + 20, 0xb800);
+		CHECK(dm->driver_status(6, pb) == 0 && ReadMacInt16(0x2100 + 20) == 0xb801);
+		WriteMacInt16(0x2100 + 20, 0xb800);
+		CHECK(dm->driver_status(6, pb) == 0 && ReadMacInt16(0x2100 + 20) == 0xb800);	/* only once */
+		WriteMacInt8(pb, 1);
+		CHECK(dm->driver_control(6, pb, 0) == 0);	/* the System (or Monitors) asks again */
+		CHECK(dm->driver_status(6, pb) == 0 && ReadMacInt8(pb) == 1);
+		WriteMacInt8(pb, 0);
+		CHECK(dm->driver_control(6, pb, 0) == 0);
+		CHECK(dm->driver_status(6, pb) == 0 && ReadMacInt8(pb) == 0);
+	}
+
 	/* A read-only ROM, like flash on the board */
 	long page = sysconf(_SC_PAGESIZE);
 	uint8 *rom = (uint8 *)mmap(NULL, page, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);

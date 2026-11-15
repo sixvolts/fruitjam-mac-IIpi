@@ -118,6 +118,15 @@ void EmulOp(uint16 opcode, M68kRegisters *r)
 			r->a[1] = ROMBaseMac + UniversalInfo;						// UniversalInfo
 			r->a[6] = boot_globs;										// BootGlobs
 			r->a[7] = RAMBaseMac + 0x10000;								// Boot stack
+#if MAC030
+			// mac030: as a hardware reset does, mask interrupts and forget the
+			// old System's pending ones.  Restart reaches here from the ROM's
+			// start code with the System's SR (mask 0), so a tick or sound
+			// request taken while the ROM wiped low memory ran the old
+			// System's handler and jumped through a wiped vector.
+			r->sr = 0x2700;
+			ClearInterruptFlag(0xffffffff);
+#endif
 			tick_inhibit = false;
 			break;
 		}

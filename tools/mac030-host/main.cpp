@@ -188,9 +188,22 @@ static void drain_sound(void)
 
 static int return_state;	/* 0 waiting, 1 down, 2 done */
 
+/* --png-every: a numbered screenshot (FILE-0001.png, ...) every N ticks */
+static int png_every;
+static void timed_png(void)
+{
+	static int ticks, n;
+	if (!png_every || !png_path || ++ticks % png_every)
+		return;
+	char path[1024];
+	snprintf(path, sizeof path, "%s-%04d.png", png_path, ++n);
+	write_png(path);
+}
+
 extern "C" void mac030_on_60hz(void)
 {
 	int &state = return_state;
+	timed_png();
 	if (sound)
 		drain_sound();
 	if (return_at < 0 || state == 2)
@@ -246,7 +259,7 @@ extern "C" void mac030_quit(int why)
 int main(int argc, char **argv)
 {
 	if (argc < 3) {
-		fprintf(stderr, "usage: mac030-host ROM030.bin DIR [--until-app NAME] [--timeout SECONDS] [--png FILE] [--return-at SECONDS]\n");
+		fprintf(stderr, "usage: mac030-host ROM030.bin DIR [--until-app NAME] [--timeout SECONDS] [--png FILE] [--png-every TICKS] [--return-at SECONDS]\n");
 		return 1;
 	}
 	for (int i = 3; i + 1 < argc; i += 2) {
@@ -255,6 +268,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--png")) png_path = argv[i + 1];
 		else if (!strcmp(argv[i], "--return-at")) return_at = atof(argv[i + 1]);
 		else if (!strcmp(argv[i], "--restart")) restart = atoi(argv[i + 1]) ? 1 : 0;
+		else if (!strcmp(argv[i], "--png-every")) png_every = atoi(argv[i + 1]);
 		else if (!strcmp(argv[i], "--sound")) sound = atoi(argv[i + 1]) != 0;
 		else { fprintf(stderr, "mac030-host: unknown option %s\n", argv[i]); return 1; }
 	}
