@@ -8,7 +8,10 @@ BII := ../../external/basilisk
 MU  := $(BII)/musashi_cpu
 M   := $(MU)/Musashi
 
-CPPFLAGS := -I. -I$(BII)/include -I$(MU) -I$(M) -I$(B) -include config.h
+# -MMD -MP: each build also notes the headers it read (build/*.d), so a
+# changed header rebuilds what uses it (a stale libbasilisk.a once made
+# prep030 write a broken slot ROM)
+CPPFLAGS := -I. -I$(BII)/include -I$(MU) -I$(M) -I$(B) -include config.h -MMD -MP
 CFLAGS   := -O2 -g -fwrapv -std=gnu11 -w
 CXXFLAGS := -O2 -g -fwrapv -std=gnu++17 -fno-exceptions -fno-rtti -w \
             -include sysdeps.h
@@ -151,3 +154,5 @@ clean:
 	rm -rf $(B)
 
 .PHONY: all lib board clean test prep030 rom030_dump mac030-host
+
+-include $(wildcard $(B)/*.d)

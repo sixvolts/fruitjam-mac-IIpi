@@ -22,6 +22,11 @@ void MAC030_FAST(mac030_scan_line)(uint16_t *dst, const uint8_t *src, uint32_t d
 			*d++ = lut[w & 0xff] | (uint32_t)lut[(w >> 8) & 0xff] << 16;
 			*d++ = lut[(w >> 16) & 0xff] | (uint32_t)lut[w >> 24] << 16;
 		}
+	} else if (depth == 4) {
+		for (int i = 0; i < MAC030_SCAN_W / 2; i++) {
+			uint32_t b = *src++;	/* high nibble is leftmost */
+			*d++ = lut[b >> 4] | (uint32_t)lut[b & 15] << 16;
+		}
 	} else {
 		uint32_t c0 = lut[0], c1 = lut[1];
 		for (int i = 0; i < MAC030_SCAN_W / 8; i++) {

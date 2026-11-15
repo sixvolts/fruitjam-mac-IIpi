@@ -35,7 +35,7 @@ bool mac030_rom_write(uint32 offset, const uint8 *src, uint32 n)
 static void set_scan_mode(const video_mode &mode)
 {
 	mac030_scan.row_bytes = mode.bytes_per_row;
-	mac030_scan.depth = mode.depth == VDEPTH_8BIT ? 8 : 1;
+	mac030_scan.depth = mode.depth == VDEPTH_8BIT ? 8 : mode.depth == VDEPTH_4BIT ? 4 : 1;
 }
 
 class mac030_monitor : public monitor_desc {
@@ -52,7 +52,7 @@ public:
 
 bool VideoInit(bool)
 {
-	/* One resolution in two depths; both share the frame buffer */
+	/* One resolution in three depths; all share the frame buffer */
 	vector<video_mode> modes;
 	video_mode mode;
 	mode.x = 640;
@@ -61,6 +61,9 @@ bool VideoInit(bool)
 	mode.user_data = 0;
 	mode.depth = VDEPTH_1BIT;
 	mode.bytes_per_row = 640 / 8;
+	modes.push_back(mode);
+	mode.depth = VDEPTH_4BIT;	/* 16 colours, for games that want them */
+	mode.bytes_per_row = 640 / 2;
 	modes.push_back(mode);
 	mode.depth = VDEPTH_8BIT;
 	mode.bytes_per_row = 640;

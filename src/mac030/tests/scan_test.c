@@ -1,5 +1,5 @@
 /* The 030 machine's scan conversion: Mac palette to RGB565, one line of
- * 1-bit or 8-bit pixels to RGB565, and when a ring line may be filled. */
+ * 1-, 4- or 8-bit pixels to RGB565, and when a ring line may be filled. */
 #include <string.h>
 #include "scan.h"
 #include "check.h"
@@ -29,6 +29,15 @@ int main(void)
 	CHECK(dst[0] == lut[1] && dst[1] == lut[0] && dst[7] == lut[0]);
 	CHECK(dst[8] == lut[0] && dst[15] == lut[1]);
 	CHECK(dst[632] == lut[1] && dst[639] == lut[1]);
+
+	/* 4-bit: high nibble leftmost */
+	for (int i = 0; i < 320; i++) src[i] = (uint8_t)(i * 11);
+	mac030_scan_line(dst, src, 4, lut);
+	bad = 0;
+	for (int i = 0; i < 640; i++)
+		bad += dst[i] != lut[i & 1 ? src[i / 2] & 15 : src[i / 2] >> 4];
+	CHECK(bad == 0);
+	CHECK(dst[0] == lut[0] && dst[2] == lut[0] && dst[3] == lut[0xB]);	/* bytes 0x00, 0x0B */
 
 	/* ring rule */
 	CHECK(mac030_scan_next(0, 0, 16) == 0);

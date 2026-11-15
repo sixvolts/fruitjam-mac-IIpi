@@ -15,7 +15,7 @@ extern "C" {
 #endif
 
 #define ROM030_MAGIC          "MAC030R1"
-#define ROM030_VERSION        2u
+#define ROM030_VERSION        3u	/* 3: the slot ROM lists a 16-colour mode */
 #define ROM030_IISI_CHECKSUM  0x36B7FB6Cu
 #define ROM030_ROM_SIZE       0x80000u
 #define ROM030_HEADER_AREA    0x1000u

@@ -32,12 +32,14 @@ int main(void)
 	CHECK(mode.depth == VDEPTH_8BIT);
 	CHECK(mode.bytes_per_row == 640);
 	CHECK(m->get_mac_frame_base() == 0xA0000000u);
-	/* Two modes: 1-bit and 8-bit (the mode list is private; ask by depth) */
-	CHECK(m->has_depth(VDEPTH_1BIT) && m->has_depth(VDEPTH_8BIT));
-	CHECK(!m->has_depth(VDEPTH_2BIT) && !m->has_depth(VDEPTH_4BIT) && !m->has_depth(VDEPTH_16BIT));
+	/* Three modes: 1-bit, 16 colours and 256 (the mode list is private; ask by depth) */
+	CHECK(m->has_depth(VDEPTH_1BIT) && m->has_depth(VDEPTH_4BIT) && m->has_depth(VDEPTH_8BIT));
+	CHECK(!m->has_depth(VDEPTH_2BIT) && !m->has_depth(VDEPTH_16BIT));
 	/* Deepest first: the ROM boots in mode 0x80, so that is 8-bit */
 	CHECK(m->depth_to_apple_mode(VDEPTH_8BIT) == 0x80);
-	CHECK(m->depth_to_apple_mode(VDEPTH_1BIT) == 0x81);
+	CHECK(m->depth_to_apple_mode(VDEPTH_4BIT) == 0x81);
+	CHECK(m->depth_to_apple_mode(VDEPTH_1BIT) == 0x82);
+	CHECK(m->get_bytes_per_row(VDEPTH_4BIT, 0x80) == 320);
 	CHECK(m->get_apple_mode() == 0x80);
 
 	/* The scan-out's view of the mode and palette */

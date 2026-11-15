@@ -15,7 +15,8 @@ drivers, on the RP2350's second core.
 ## What works
 
 * System 7.5.3 from a hard-disk image, up to four disks
-* 256 colors or black and white at 640x480, chosen in the Monitors control panel
+* 256 colors, 16 colors or black and white at 640x480, chosen in the Monitors
+  control panel
 * Sound through the Fruit Jam's headphone jack and speaker, at 22kHz
 * The Mac II startup chime at every start and Restart
 * USB keyboard and mouse
