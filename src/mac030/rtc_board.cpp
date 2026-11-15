@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /* The Mac's clock for the 030 machine: TimerDateTime from clock.h's
  * mac030_rtc_t, kept in mac030/clock.bin on the SD card (the Mac time as 4
  * bytes, big-endian) so a time set in Date & Time survives a restart.

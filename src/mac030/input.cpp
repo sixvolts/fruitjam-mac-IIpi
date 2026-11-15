@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /* USB keyboard and mouse into Basilisk's ADB.  Keys come from src/kbd.c's
  * queue (HID codes) and the mouse from hid.c's cursor globals. */
 #include "sysdeps.h"
@@ -8,7 +9,7 @@ extern "C" {
 #include "../../include/kbd.h"	/* pico-mac's, not a Basilisk header */
 }
 
-extern "C" int cursor_x, cursor_y, cursor_button;
+extern "C" volatile int cursor_x, cursor_y, cursor_button;	/* hid.c, core 0 */
 extern "C" volatile uint32_t hid_reports[], hid_empty_reports[], hid_rearm_failures;
 extern "C" const int hid_interfaces;
 extern "C" void hid_log_drain(void);

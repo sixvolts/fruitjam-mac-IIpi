@@ -329,6 +329,16 @@ int16 DiskPrime(uint32 pb, uint32 dce)
 		position = ((loff_t)ReadMacInt32(pb + ioWPosOffset) << 32) | ReadMacInt32(pb + ioWPosOffset + 4);
 	if ((length & 0x1ff) || (position & 0x1ff))
 		return paramErr;
+#if MAC030
+	// mac030: the whole buffer must be Mac memory the transfer may touch
+	// (Mac2HostAddr checks only its first byte, and a read into the ROM
+	// would fault on flash)
+	uint32 mac_buf = ReadMacInt32(pb + ioBuffer);
+	buffer = (ReadMacInt16(pb + ioTrap) & 0xff) == aRdCmd ?
+		memmap_mac2host_writable(mac_buf, length) : memmap_mac2host(mac_buf, length);
+	if (!buffer)
+		return paramErr;
+#endif
 
 	size_t actual = 0;
 	if ((ReadMacInt16(pb + ioTrap) & 0xff) == aRdCmd) {

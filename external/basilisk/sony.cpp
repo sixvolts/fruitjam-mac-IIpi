@@ -345,6 +345,14 @@ int16 SonyPrime(uint32 pb, uint32 dce)
 	loff_t position = ReadMacInt32(dce + dCtlPosition);
 	if ((length & 0x1ff) || (position & 0x1ff))
 		return set_dsk_err(paramErr);
+#if MAC030
+	// mac030: the whole buffer must be Mac memory the transfer may touch (see disk.cpp)
+	uint32 mac_buf = ReadMacInt32(pb + ioBuffer);
+	buffer = (ReadMacInt16(pb + ioTrap) & 0xff) == aRdCmd ?
+		memmap_mac2host_writable(mac_buf, length) : memmap_mac2host(mac_buf, length);
+	if (!buffer)
+		return set_dsk_err(paramErr);
+#endif
 
 	size_t actual = 0;
 	if ((ReadMacInt16(pb + ioTrap) & 0xff) == aRdCmd) {

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /* What Basilisk II's main.h asks of the platform, for the 030 machine:
  * single-threaded, so the interrupt flags and mutexes need no locking.
  * Replaces the corresponding parts of Unix/main_unix.cpp. */

@@ -47,5 +47,15 @@ int main(void)
 	CHECK(memmap_host2mac(scratch) == ram_size + 0x106000);
 	CHECK(memmap_host2mac(fb) == 0xA0000000u);
 	CHECK(memmap_host2mac(&local) == 0xFFFFFFFFu);
+
+	/* Writable ranges, for host code that fills Mac memory (disk reads):
+	 * RAM, scratch and the screen, never the ROM, never past a region */
+	CHECK(memmap_mac2host_writable(0, 512) == ram);
+	CHECK(memmap_mac2host_writable(ram_size - 512, 512) == ram + ram_size - 512);
+	CHECK(memmap_mac2host_writable(ram_size - 512, 1024) == NULL);
+	CHECK(memmap_mac2host_writable(ram_size, 512) == NULL);	/* ROM */
+	CHECK(memmap_mac2host_writable(0xA0000000u, 512) == fb);
+	CHECK(memmap_mac2host_writable(0x50000000u, 512) == NULL);
+	CHECK(memmap_mac2host_writable(0xFFFFFE00u, 1024) == NULL);	/* wraps */
 	return CHECK_DONE("memmap_test");
 }

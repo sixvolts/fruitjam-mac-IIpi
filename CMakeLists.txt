@@ -93,13 +93,16 @@ set(BOARD raspberry_pi_pico)
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -ggdb -g3 -O3 -DPICO")
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -ggdb -g3 -O3 -DPICO")
 
+# Each core's stack gets a whole 4KB scratch bank (nothing else uses them);
+# core 1 runs the emulator, whose deepest calls need more than the SDK's 2KB
+add_compile_definitions(PICO_STACK_SIZE=0x1000 PICO_CORE1_STACK_SIZE=0x1000)
+
 add_compile_definitions(
   MAC030=1 MAC030_RAM_MB=${MAC030_RAM_MB}
   USE_SD=1 SD_TX=${SD_TX} SD_RX=${SD_RX} SD_SCK=${SD_SCK} SD_CS=${SD_CS} SD_MHZ=${SD_MHZ}
   HSTX_CKP=${HSTX_CKP} HSTX_D0P=${HSTX_D0P} HSTX_D1P=${HSTX_D1P} HSTX_D2P=${HSTX_D2P}
   USE_PSRAM=1 PIN_PSRAM_CS=${PSRAM_CS}
   PIN_USB_HOST_DP=${PIN_USB_HOST_DP} PIN_USB_HOST_DM=${PIN_USB_HOST_DM}
-  PICO_DEFAULT_PIO_USB_DP_PIN=${PIN_USB_HOST_DP} PICO_DEFAULT_PIO_USB_DM_PIN=${PIN_USB_HOST_DM}
   PICO_DEFAULT_UART=${UART} PICO_DEFAULT_UART_TX_PIN=${UART_TX} PICO_DEFAULT_UART_RX_PIN=${UART_RX})
 
 if (PERF_STATS)
@@ -255,6 +258,6 @@ if (TARGET tinyusb_device)
     COMMAND sh ${CMAKE_CURRENT_LIST_DIR}/tools/check-flash-size.sh ${FIRMWARE}.bin 1568768
     VERBATIM)
 
-elseif(PICO_ON_DEVICE)
-  message(WARNING "not building firmware because TinyUSB submodule is not initialized in the SDK")
+else()
+  message(FATAL_ERROR "lib/tinyusb is empty: run  git submodule update --init  (or clone with --recursive)")
 endif()

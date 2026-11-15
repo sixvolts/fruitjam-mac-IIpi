@@ -15,5 +15,43 @@ int main(void)
 	}
 	CHECK(kbd_queue_empty());
 	CHECK(kbd_queue_push(0, true) == false);	/* no key */
+
+	/* Boot keyboard reports become presses and releases */
+	kbd_report_state_t a = { 0 }, b = { 0 };
+	const uint8_t none[6] = { 0 }, key_a[6] = { 0x04 }, key_ab[6] = { 0x04, 0x05 };
+	const uint8_t rollover[6] = { 1, 1, 1, 1, 1, 1 };
+	kbd_report(&a, 0, key_a);
+	CHECK(kbd_queue_pop() == (0x04 | 0x8000));
+	CHECK(kbd_queue_empty());
+	kbd_report(&a, 0x02, key_ab);			/* left Shift, then B */
+	CHECK(kbd_queue_pop() == (0x05 | 0x8000));
+	CHECK(kbd_queue_pop() == (0xE1 | 0x8000));
+	CHECK(kbd_queue_empty());
+
+	/* Rolling over the keyboard's limit (every slot ErrorRollOver) changes
+	 * nothing: no releases, no bogus presses, held keys stay held */
+	kbd_report(&a, 0x02, rollover);
+	CHECK(kbd_queue_empty());
+	kbd_report(&a, 0x02, key_ab);
+	CHECK(kbd_queue_empty());
+
+	/* A second keyboard has its own state: its empty report doesn't release
+	 * the first one's keys */
+	kbd_report(&b, 0, none);
+	CHECK(kbd_queue_empty());
+	kbd_report(&b, 0, key_a);
+	CHECK(kbd_queue_pop() == (0x04 | 0x8000));
+
+	/* Unplugging a keyboard releases what it held */
+	kbd_report_release_all(&a);
+	int released = 0;
+	while (!kbd_queue_empty()) {
+		uint16_t v = kbd_queue_pop();
+		CHECK(!(v & 0x8000));
+		released++;
+	}
+	CHECK(released == 3);				/* A, B, left Shift */
+	kbd_report(&a, 0, none);
+	CHECK(kbd_queue_empty());
 	return CHECK_DONE("kbd_queue_test");
 }

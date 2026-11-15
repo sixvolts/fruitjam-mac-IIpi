@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /* Basilisk II's audio platform layer for the 030 machine, in place of
  * SDL/audio_sdl.cpp.  One output format: 22050Hz (Day of the Tentacle's own
  * rate, so Apple Mixer need not resample), mono, 16-bit, in blocks of

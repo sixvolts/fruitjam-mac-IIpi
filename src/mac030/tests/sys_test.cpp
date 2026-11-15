@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /* Basilisk's Sys_* file calls on the file interface (plan Task 5; Review Focus 5).
  * Built twice: with files_stdio.c, and with -DFAKE_FILES (a short write). */
 #include "sysdeps.h"

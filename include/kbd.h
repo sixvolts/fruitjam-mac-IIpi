@@ -30,11 +30,23 @@
 #include <inttypes.h>
 #include <stdbool.h>
 
-bool            kbd_queue_empty();
-/* If empty, return 0, else return a mac keycode in [7:0] and [15] set if a press (else release) */
-uint16_t        kbd_queue_pop();
-
-/* FIXME: map modifiers */
+/* A queue of USB HID key codes from core 0 (USB) to core 1 (the Mac): one
+ * producer, one consumer. */
+bool            kbd_queue_empty(void);
+/* If empty, return 0, else a HID code in [7:0] and [15] set if a press (else release) */
+uint16_t        kbd_queue_pop(void);
 bool            kbd_queue_push(uint8_t hid_keycode, bool pressed);
+
+/* One keyboard's last boot report, to turn reports into presses and
+ * releases.  Modifier bit i is queued as HID code 0xE0 + i. */
+typedef struct {
+        uint8_t modifier;
+        uint8_t keys[6];
+} kbd_report_state_t;
+/* Queue what changed since this keyboard's last report.  ErrorRollOver
+ * reports (too many keys at once) are ignored. */
+void            kbd_report(kbd_report_state_t *s, uint8_t modifier, const uint8_t keys[6]);
+/* Release everything this keyboard holds (it was unplugged). */
+void            kbd_report_release_all(kbd_report_state_t *s);
 
 #endif

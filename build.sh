@@ -30,7 +30,6 @@ cmake -S . -B "$DIR" \
     -DPICO_SDK_PATH="$SDK" \
     -DPICOTOOL_FETCH_FROM_GIT_PATH="$(pwd)/picotool" \
     -DBOARD=adafruit_fruit_jam -DPICO_BOARD=adafruit_fruit_jam \
-    -DBOARD_FILE=boards/adafruit_fruit_jam.c \
     -DPERF_STATS=$PERF \
     "$@"
 make -C "$DIR" -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu)"

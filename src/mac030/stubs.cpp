@@ -1,6 +1,7 @@
-/* Inert stand-ins for the Basilisk II subsystems the 030 machine leaves out
- * in milestone 2: CD-ROM, SCSI, serial, Ethernet, sound and clipboard.  The
- * Mac sees no such hardware.  (CDROMOpenDone is defined in main.cpp.) */
+// SPDX-License-Identifier: GPL-2.0-or-later
+/* Inert stand-ins for the Basilisk II subsystems the Mac IIpi leaves out:
+ * CD-ROM, SCSI, serial, Ethernet and the clipboard.  The Mac sees no such
+ * hardware.  (CDROMOpenDone is defined in main.cpp.) */
 #include "sysdeps.h"
 #include "cpu_emulation.h"
 #include "cdrom.h"

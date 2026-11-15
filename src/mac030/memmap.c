@@ -34,6 +34,13 @@ uint8_t *MAC030_FAST(memmap_mac2host)(uint32_t mac, uint32_t len)
 	return NULL;
 }
 
+uint8_t *memmap_mac2host_writable(uint32_t mac, uint32_t len)
+{
+	if (in_range(mac, len, memmap.ram_size, memmap.rom_size))
+		return NULL;
+	return memmap_mac2host(mac, len);
+}
+
 static inline int host_in(const uint8_t *p, const uint8_t *base, uint32_t size)
 {
 	return base && p >= base && (size_t)(p - base) < size;

@@ -1,7 +1,7 @@
-# Host builds of the 030 machine (pico-mac milestone 2).  Run from anywhere:
+# Host builds of the Mac IIpi (tests, prep030, mac030-host).  Run from anywhere:
 #   make -C src/mac030 lib      Basilisk II + Musashi as build/libbasilisk.a
 #   make -C src/mac030 test     host unit tests
-# The firmware build uses the same sources through CMake (MAC030=ON).
+# The firmware build (../../build.sh) uses the same sources through CMake.
 
 B   := build
 BII := ../../external/basilisk

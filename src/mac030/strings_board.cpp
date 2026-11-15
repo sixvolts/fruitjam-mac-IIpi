@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /* Basilisk II user strings: the common set only.  Replaces Unix/user_strings_unix.cpp. */
 #include "sysdeps.h"
 #include "user_strings.h"

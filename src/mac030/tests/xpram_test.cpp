@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /* XPRAM saved to the SD card only when it changes (plan Task 5). */
 #include "sysdeps.h"
 #include "xpram.h"
@@ -8,6 +9,7 @@ extern "C" {
 extern "C" void mac030_xpram_poll(void);
 
 static int saves;
+static bool save_ok = true;
 static uint8_t saved[256];
 extern "C" {
 void *mf_open(const char *, bool, bool *) { return NULL; }	/* no xpram.bin yet */
@@ -19,8 +21,10 @@ bool mf_save(const char *path, const void *b, size_t n)
 {
 	CHECK(strcmp(path, "mac030/xpram.bin") == 0);
 	CHECK(n == 256);
-	memcpy(saved, b, 256);
 	saves++;
+	if (!save_ok)
+		return false;
+	memcpy(saved, b, 256);
 	return true;
 }
 }
@@ -41,5 +45,29 @@ int main(void)
 	mac030_xpram_poll();
 	CHECK(saves == 1);
 	CHECK(saved[0x10] == 0x42);
+
+	/* A failed save (card full, read-only file) isn't retried every
+	 * second: the next try is 10 minutes of polls later */
+	save_ok = false;
+	XPRAM[0x11] = 0x43;
+	mac030_xpram_poll();
+	CHECK(saves == 2);
+	for (int i = 0; i < 599; i++)
+		mac030_xpram_poll();
+	CHECK(saves == 2);
+	mac030_xpram_poll();
+	CHECK(saves == 3);
+	/* ...and once it works again, saves resume as normal */
+	save_ok = true;
+	for (int i = 0; i < 600; i++)
+		mac030_xpram_poll();
+	CHECK(saves == 4);
+	CHECK(saved[0x11] == 0x43);
+	/* Shut Down saves at once, whatever the back-off */
+	save_ok = false;
+	XPRAM[0x12] = 0x44;
+	mac030_xpram_poll();
+	SaveXPRAM();
+	CHECK(saves == 6);
 	return CHECK_DONE("xpram_test");
 }

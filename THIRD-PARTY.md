@@ -1,10 +1,11 @@
 # Third-party code and licences
 
-The code written for this project is under the MIT licence (`LICENSE`).
-This repository also carries code from other projects, under their own
-licences.  This is a summary, not legal advice.
+Most of the code written for this project is under the MIT licence
+(`LICENSE`); the files listed under GPLv2 below are the exceptions.  This
+repository also carries code from other projects, under their own licences.
+This is a summary, not legal advice.
 
-## GPLv2: Basilisk II and what builds with it
+## GPLv2 or later: Basilisk II and what builds with it
 
 The Mac IIpi (the 68030 machine) runs Basilisk II's ROM patches and drivers.
 These files are under the GNU General Public License, version 2 or later
@@ -13,14 +14,15 @@ These files are under the GNU General Public License, version 2 or later
 | Files | Origin |
 |---|---|
 | `external/basilisk/` (everything, including `musashi_cpu/`, the glue that runs Basilisk on Musashi) | Basilisk II, (C) 1997-2008 Christian Bauer and contributors, from [kanjitalk755/macemu](https://github.com/kanjitalk755/macemu) commit `f532be3d3d`; local edits are marked `mac030:` |
-| The C++ files in `src/mac030/` and `src/mac030/pico/` (the `*_board.cpp` files, `input.cpp`, `platform.cpp`, `stubs.cpp`, `boot030.cpp`) | Written for this project as Basilisk II's platform layer; some carry Basilisk code |
-| `tools/prep030/` and `tools/mac030-host/` | Written for this project; they build with Basilisk II |
+| The C++ files in `src/mac030/` and `src/mac030/pico/` (the `*_board.cpp` files, `input.cpp`, `platform.cpp`, `stubs.cpp`, `boot030.cpp`), and the C++ tests in `src/mac030/tests/` | Written for this project as Basilisk II's platform layer; some carry Basilisk code.  Each starts with an `SPDX-License-Identifier: GPL-2.0-or-later` line |
+| `tools/prep030/` and `tools/mac030-host/` | Written for this project; they build with Basilisk II (same SPDX line) |
 
 The C files in `src/mac030/` (key mapping, clock, disks, message screen,
 chime, scan-out, sound ring and so on) are this project's own and MIT.
 
 **What this means for the firmware:** a Mac IIpi firmware image combines
-MIT and GPLv2 code, so the image as a whole is distributed under GPLv2.  If you share
+MIT and GPLv2-or-later code, so the image as a whole is distributed under
+GPLv2 or later.  If you share
 a firmware binary, share or point to the matching source, as the GPL asks.
 This repository is that source.
 
@@ -29,6 +31,7 @@ This repository is that source.
 | Path | Project | Licence |
 |---|---|---|
 | `external/basilisk/musashi_cpu/Musashi/` | [Musashi](https://github.com/kstenerud/Musashi) 680x0 emulator, Karl Stenerud, with [umac](https://github.com/evansm7/umac)'s and this project's changes | Musashi licence (MIT-style; see its `readme.txt`) |
+| `external/basilisk/musashi_cpu/Musashi/softfloat/` | SoftFloat release 2b, John R. Hauser, as packaged by MAME | SoftFloat licence (derivative works allowed with its notices kept; see its `README.txt`) |
 | `tools/decorate_ops.py` | From umac, Matt Evans | MIT |
 | `external/pico-extras/` | [pico-extras](https://github.com/raspberrypi/pico-extras), Raspberry Pi; Adafruit's RP2350B I2S changes | BSD-3-Clause |
 | `external/no-OS-FatFS-SD-SPI-RPi-Pico/` | [no-OS-FatFS-SD-SPI-RPi-Pico](https://github.com/carlk3/no-OS-FatFS-SD-SPI-RPi-Pico), Carl J. Kugler III, with FatFs by ChaN; Matt Evans's `disable-rtc` branch | Apache 2.0 (FatFs: its own BSD-style licence; `demo_logging.c`: FreeRTOS demo code, GPLv2 with exception) |

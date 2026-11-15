@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /* rom030_dump: checks for prep030's output (tests/prep030_test.sh).
  *   rom030_dump check FILE.bin RAM_MB     header valid for that RAM size
  *   rom030_dump uf2 FILE.uf2 FILE.bin     UF2 holds exactly FILE.bin at 0x1017F000

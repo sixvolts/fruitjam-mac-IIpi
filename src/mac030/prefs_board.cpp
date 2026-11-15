@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /* Fixed settings for the 030 machine (no prefs file).  Replaces
  * SDL/prefs_sdl.cpp.  MAC030_RAM_MB is the build's RAM size. */
 #include "sysdeps.h"

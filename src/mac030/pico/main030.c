@@ -1,9 +1,10 @@
-/* The 030 machine on the Fruit Jam (pico-mac milestone 2).
+/* The Mac IIpi on the Fruit Jam.
  *
  * Core 0: HSTX video (converting the Mac's frame buffer a line at a time
- *         into the scan-out ring) and USB host (keyboard and mouse).
+ *         into the scan-out ring), USB host (keyboard and mouse) and sound.
  * Core 1: SD card, ROM check, Basilisk II start-up, then the 68030 forever.
- * Every startup failure prints one line on the UART. */
+ * Every startup failure prints one line on the UART and shows a screen; a
+ * crash on core 1 shows the "emulator stopped" screen (see isr_hardfault). */
 #include <stdio.h>
 #include <string.h>
 #include <malloc.h>
@@ -106,13 +107,17 @@ void mac030_on_1hz(void)
 #endif
 }
 
-extern int cursor_button;	/* hid.c */
+extern volatile int cursor_button;	/* hid.c */
 
-/* Show text in an alert with a button (core 0 keeps scanning it out), then
- * restart the board on a key press or a click anywhere.  UART: say, every
- * 5 s. */
+static void core0_service(void);
+
+/* Show text in an alert with a button, then restart the board on a key press
+ * or a click anywhere.  UART: say, every 5 s.  On core 1, core 0 keeps
+ * scanning the screen out and reading USB; on core 0 (core 1 crashed) the
+ * wait loop does that itself. */
 static void __attribute__((noreturn)) show_and_wait(const char *text, const char *button, const char *say)
 {
+	bool on_core0 = get_core_num() == 0;
 	mac030_msg_show(mac030_video_fb(), text, button);
 	mac030_video_live = true;
 	while (!kbd_queue_empty())
@@ -136,7 +141,10 @@ static void __attribute__((noreturn)) show_and_wait(const char *text, const char
 			printf("mac030: %s\n", say);
 			next_say = time_us_64() + 5000000;
 		}
-		sleep_ms(10);
+		if (on_core0)
+			core0_service();
+		else
+			sleep_ms(10);
 	}
 	printf("mac030: restarting\n");
 	sleep_ms(100);
@@ -171,7 +179,7 @@ static bool mount_sd(void)
 	sd_card_t *sd = sd_get_by_num(0);
 	FRESULT fr = f_mount(&sd->fatfs, sd->pcName, 1);
 	if (fr != FR_OK) {
-		printf("mac030: no SD card (%s); booting without a disk\n", FRESULT_str(fr));
+		printf("mac030: no SD card (%s)\n", FRESULT_str(fr));
 		return false;
 	}
 	return true;	/* prefs_board.cpp lists the disks it finds */
@@ -200,7 +208,7 @@ static void core1_main(void)
 	if (!disks)
 		stop("No disk images. Put hd.img, a System 7.5.3 disk, in the mac030 folder on the SD card.");
 	if (!mac030_boot(PSRAM_CACHED, RAM_SIZE, hdr, rom))
-		stop("Basilisk II start-up failed (see above)");
+		stop("The emulator's start-up failed; its debug output (pin A4, 115200 baud) says why.");
 	mac030_video_live = true;
 	printf("mac030: heap free %u KB\n", heap_free_kb());
 	/* Core 1 (the 68030) wins bus contention, alongside video's DMA */
@@ -225,6 +233,50 @@ void tusb_time_delay_ms_api(uint32_t ms)
 #endif
 		__wfe();
 	} while (!time_reached(until));
+}
+
+/* A fault on core 1 (a bad pointer in the emulator, a stack overflow) would
+ * otherwise freeze the picture: record where and stop core 1; core 0 notices
+ * and shows the "emulator stopped" screen.  A fault on core 0 reboots. */
+static volatile uint32_t core1_fault_pc;	/* 0: none */
+
+void __attribute__((used)) mac030_hardfault(uint32_t *frame)
+{
+	if (get_core_num() == 1) {
+		core1_fault_pc = frame[6] | 1;	/* stacked PC; never 0 */
+		__dmb();
+		__sev();
+		for (;;)
+			__wfe();
+	}
+	watchdog_reboot(0, 0, 0);
+	for (;;)
+		;
+}
+
+void __attribute__((naked)) isr_hardfault(void)
+{
+	__asm volatile(
+		"tst lr, #4\n"
+		"ite eq\n"
+		"mrseq r0, msp\n"
+		"mrsne r0, psp\n"
+		"b mac030_hardfault\n");
+}
+
+/* Core 0's work while the Mac runs, and while a stop screen waits */
+static void core0_service(void)
+{
+	if (mac030_video_live)
+		video030_fill(mac030_video_fb());
+	tuh_task();
+	hid_app_task();
+#if ENABLE_AUDIO
+	sound030_poll();
+#endif
+#if REMOTE_BOOTSEL
+	remote_bootsel_poll();
+#endif
 }
 
 static bool __not_in_flash_func(wake_cb)(repeating_timer_t *t)
@@ -256,7 +308,7 @@ int main(void)
 
 	pio_usb_configuration_t pio_cfg = PIO_USB_DEFAULT_CONFIG;
 	pio_cfg.tx_ch = 2;
-	pio_cfg.pin_dp = PICO_DEFAULT_PIO_USB_DP_PIN;
+	pio_cfg.pin_dp = PIN_USB_HOST_DP;
 	pio_cfg.pinout = PIN_USB_HOST_DP + 1 == PIN_USB_HOST_DM ? PIO_USB_PINOUT_DPDM : PIO_USB_PINOUT_DMDP;
 #ifdef PICO_DEFAULT_PIO_USB_VBUSEN_PIN
 	gpio_put(PICO_DEFAULT_PIO_USB_VBUSEN_PIN, PICO_DEFAULT_PIO_USB_VBUSEN_STATE);
@@ -278,16 +330,11 @@ int main(void)
 	static repeating_timer_t wake;
 	add_repeating_timer_us(-128, wake_cb, NULL, &wake);
 	for (;;) {
-		if (mac030_video_live)
-			video030_fill(mac030_video_fb());
-		tuh_task();
-		hid_app_task();
-#if ENABLE_AUDIO
-		sound030_poll();
-#endif
-#if REMOTE_BOOTSEL
-		remote_bootsel_poll();
-#endif
+		core0_service();
+		if (core1_fault_pc) {
+			printf("mac030: core 1 crashed at pc %08x\n", (unsigned)core1_fault_pc);
+			show_and_wait(mac030_msg_stopped, "Restart", NULL);
+		}
 		/* Sleep until the next interrupt (PIO USB's 1ms timer, the UART,
 		 * DMA) instead of spinning from flash, which competes with core 1
 		 * for the XIP port and cache */

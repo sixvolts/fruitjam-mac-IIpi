@@ -41,7 +41,7 @@ int main(void)
 	const char *msg = rom030_message(ROM030_WRONG_RAM);
 	CHECK(strstr(msg, "prep030") != NULL);
 	CHECK(rom030_check_message(&h, 16u << 20) != NULL &&
-	      strstr(rom030_check_message(&h, 16u << 20), "--ram-mb 16") != NULL);
+	      strstr(rom030_check_message(&h, 16u << 20), "tools/prep030.sh YOUR.rom 16") != NULL);
 	CHECK(strstr(rom030_message(ROM030_NO_HEADER), "prep030") != NULL);
 	CHECK(sizeof(rom030_header_t) <= ROM030_HEADER_AREA);
 	return CHECK_DONE("rom030_test");

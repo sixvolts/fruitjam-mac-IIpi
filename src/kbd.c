@@ -33,28 +33,32 @@
 #define KQ_SIZE         32
 #define KQ_MASK         (KQ_SIZE-1)
 
+/* The producer (core 0) publishes a slot by storing prod with release
+ * order after writing it; the consumer (core 1) loads prod with acquire
+ * order before reading the slot, and frees it the same way through cons. */
 static uint16_t kbd_queue[KQ_SIZE];
 static unsigned int kbd_queue_prod = 0;
 static unsigned int kbd_queue_cons = 0;
 
-static bool     kbd_queue_full()
+static bool     kbd_queue_full(void)
 {
-        return ((kbd_queue_prod + 1) & KQ_MASK) == kbd_queue_cons;
+        unsigned int cons = __atomic_load_n(&kbd_queue_cons, __ATOMIC_ACQUIRE);
+        return ((kbd_queue_prod + 1) & KQ_MASK) == cons;
 }
 
 
-bool            kbd_queue_empty()
+bool            kbd_queue_empty(void)
 {
-        return kbd_queue_prod == kbd_queue_cons;
+        return __atomic_load_n(&kbd_queue_prod, __ATOMIC_ACQUIRE) ==
+               __atomic_load_n(&kbd_queue_cons, __ATOMIC_RELAXED);
 }
 
-/* If empty, return 0, else return a mac keycode in [7:0] and [15] set if a press (else release) */
-uint16_t        kbd_queue_pop()
+uint16_t        kbd_queue_pop(void)
 {
         if (kbd_queue_empty())
                 return 0;
         uint16_t v = kbd_queue[kbd_queue_cons];
-        kbd_queue_cons = (kbd_queue_cons + 1) & KQ_MASK;
+        __atomic_store_n(&kbd_queue_cons, (kbd_queue_cons + 1) & KQ_MASK, __ATOMIC_RELEASE);
         return v;
 }
 
@@ -77,6 +81,40 @@ bool            kbd_queue_push(uint8_t hid_keycode, bool pressed)
                 return false;
 
         kbd_queue[kbd_queue_prod] = v;
-        kbd_queue_prod = (kbd_queue_prod + 1) & KQ_MASK;
+        __atomic_store_n(&kbd_queue_prod, (kbd_queue_prod + 1) & KQ_MASK, __ATOMIC_RELEASE);
         return true;
+}
+
+static bool     key_in(const uint8_t keys[6], uint8_t k)
+{
+        for (int i = 0; i < 6; i++)
+                if (keys[i] == k)
+                        return true;
+        return false;
+}
+
+void            kbd_report(kbd_report_state_t *s, uint8_t modifier, const uint8_t keys[6])
+{
+        /* ErrorRollOver, POSTFail, ErrorUndefined: not a key state */
+        if (keys[0] >= 0x01 && keys[0] <= 0x03)
+                return;
+        for (int i = 0; i < 6; i++) {
+                if (keys[i] && !key_in(s->keys, keys[i]))
+                        kbd_queue_push(keys[i], true);
+                if (s->keys[i] && !key_in(keys, s->keys[i]))
+                        kbd_queue_push(s->keys[i], false);
+        }
+        uint8_t changed = modifier ^ s->modifier;
+        for (int i = 0; i < 8; i++)
+                if (changed & (1u << i))
+                        kbd_queue_push(0xE0 + i, (modifier >> i) & 1);
+        s->modifier = modifier;
+        for (int i = 0; i < 6; i++)
+                s->keys[i] = keys[i];
+}
+
+void            kbd_report_release_all(kbd_report_state_t *s)
+{
+        static const uint8_t none[6];
+        kbd_report(s, 0, none);
 }

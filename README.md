@@ -18,7 +18,7 @@ drivers, on the RP2350's second core.
 * 256 colors or black and white at 640x480, chosen in the Monitors control panel
 * Sound through the Fruit Jam's headphone jack and speaker, at 22kHz
 * The Mac II startup chime at every start and Restart
-* USB keyboard and mouse, plugged into the Fruit Jam's USB ports
+* USB keyboard and mouse
 * Shut Down and Restart from the Special menu
 * The clock and control-panel settings, saved on the SD card
 
@@ -28,53 +28,88 @@ What doesn't, yet:
   memory won't run
 * Disks are found at startup only; there is no floppy, CD-ROM or disk swapping
 * No networking, serial ports or printing
-* No battery-backed clock (see [Clock](#using-it))
+* No battery-backed clock (see [Using it](#using-it))
 * One screen size, 640x480
 
 ## What you need
 
 * An Adafruit Fruit Jam (RP2350B with 8MB of PSRAM)
-* A microSD card, FAT32
-* An HDMI display, a USB keyboard and a USB mouse
+* A microSD card, FAT32 or exFAT
+* An HDMI display that takes 640x480 at 60Hz (most monitors do; some TVs
+  don't), a USB keyboard and a USB mouse
 * **A Mac IIsi ROM** (checksum `36B7FB6C`), which you must supply yourself
-* **A System 7.5.3 hard-disk image** (raw HFS, no header), which you also
-  supply.  Apple released 7.5.3 as a free download; make the disk in an
-  emulator such as Basilisk II.
+* **A System 7.5.3 hard-disk image**, which you also make yourself (see
+  [Making the System disk](#making-the-system-disk))
+* A computer (macOS or Linux) to build the firmware and patch the ROM
 
 No Apple ROM or system software is in this repository, and nothing derived
 from the ROM is built into the firmware.
 
 ## Getting started
 
-1. **Build the tools and firmware** (see [Building](#building)), then patch
-   your ROM once on your computer:
+1. **Get the firmware.**  If the project's Releases page has a
+   `mac-iipi.uf2`, download it; otherwise build it (see
+   [Building](#building)), which gives you `build/mac-iipi.uf2`.
+
+2. **Flash the firmware.**  Connect the Fruit Jam's USB-C port to your
+   computer.  Hold button 1 and tap Reset: the board appears as a drive
+   called `RP2350`.  Copy `mac-iipi.uf2` onto it.  The board restarts, and
+   the display says the Mac IIpi can't start because there is no patched ROM
+   yet.  That's expected, and shows the display works.
+
+3. **Patch your ROM**, once, on your computer, from this repository's
+   folder:
 
    ```sh
    tools/prep030.sh path/to/IIsi.rom
    ```
 
-   This writes `rom030.uf2` and `rom030.bin` to `../images/`, outside the
-   repository.  It accepts only the IIsi ROM.  Keep the output to yourself:
-   it is made from Apple's ROM.
+   This builds a small patcher (the first time takes a minute) and writes
+   `rom030.uf2` and `rom030.bin` to `images/` next to the repository, outside
+   it.  It accepts only the IIsi ROM.  Keep the output to yourself: it is
+   made from Apple's ROM.
 
-2. **Flash the patched ROM** once.  Hold button 1 on the Fruit Jam and tap
-   Reset; the board appears as a drive called `RP2350`.  Copy `rom030.uf2`
-   onto it.  The ROM goes to its own part of flash and stays there across
-   firmware updates.
+4. **Flash the patched ROM** the same way as the firmware: hold button 1, tap
+   Reset, copy `rom030.uf2` onto the `RP2350` drive.  It goes to its own part
+   of flash and stays there across firmware updates.
 
-3. **Flash the firmware** the same way: `build/mac-iipi.uf2`.
-
-4. **Set up the SD card.**  Make a folder called `mac030` and put your
+5. **Set up the SD card.**  Make a folder called `mac030` and put your
    System 7.5.3 disk in it as `hd.img`.  Leave it writable: a read-only disk
    locks the Mac out of saving anything.  Every other `.img` file in
    `mac030/` is mounted too, after `hd.img` and in name order, up to four
    disks.
 
-5. Put the card in, plug in the display, keyboard and mouse, and power on.
+6. **Start it.**  Put the card in, plug the keyboard and mouse into the
+   Fruit Jam's USB-A ports, and power on (or tap Reset).  You hear the chime,
+   see the happy Mac, and reach the Finder.  The first start after an
+   unclean switch-off takes longer while the Mac checks its disk.
 
 If something is missing (the ROM, the SD card, a disk image), the screen says
-what.  If a firmware update says the patched ROM "is from another firmware
-version", run step 1 and 2 again.
+what, with a **Try Again** button: fix it and press a key.  If a firmware
+update says the patched ROM "is from another firmware version", repeat steps
+3 and 4.  A flashing question mark means the Mac found no system on its
+disks: check the disk image (next section).
+
+## Making the System disk
+
+The Mac IIpi boots from a raw HFS hard-disk image: the bytes of the disk, with
+no header in front.  The easiest way to make one is
+[Basilisk II](https://github.com/kanjitalk755/macemu) on your computer:
+
+1. Get the System 7.5.3 installer.  Apple gave it away as a free download in
+   1996; copies are kept by Mac preservation sites.
+2. In Basilisk II's settings, create a new hard disk (a few hundred MB is
+   plenty; FAT32 limits a file on the card to 4GB).  Basilisk II's disk files
+   are raw images, as the Mac IIpi needs.
+3. Boot the installer in Basilisk II, initialise the new disk when the Mac
+   asks, and install System 7.5.3.  In **Customize** (or Custom Install),
+   choose the system for **any supported computer** (Universal), so it suits
+   a Mac IIsi rather than whichever Mac Basilisk II is pretending to be.
+4. Add your software, shut the Mac down, and copy the disk file to the card
+   as `mac030/hd.img`.
+
+Images made by Disk Copy (`.image`, `.dc42`) or other tools that put a header
+in front of the data need converting to raw first.
 
 ## Using it
 
@@ -91,29 +126,39 @@ version", run step 1 and 2 again.
   and every 10 minutes, so after the board has been off, the clock is behind
   by the time it was off.  Without that file the clock starts at 1 January 2026.
 * **Settings** from the control panels (PRAM) are kept in `mac030/xpram.bin`.
-* **Startup chime:** to use a different sound, build with
-  `-DMAC030_CHIME=/path/to/chime.wav` (8- or 16-bit PCM, any rate); to build
-  without one, pass `-DMAC030_CHIME=`.
 
 ## Building
 
 You need:
 
-* [CMake](https://cmake.org/) and Python 3
+* A C and C++ compiler, `make` and `git` (on macOS, the Xcode Command Line
+  Tools; on Debian or Ubuntu, `build-essential` and `git`)
+* [CMake](https://cmake.org/) 3.13 or later, and Python 3
 * The [Arm GNU toolchain](https://developer.arm.com/downloads/-/arm-gnu-toolchain-downloads)
   (`arm-none-eabi-gcc`; developed with 14.2) on your `PATH`
 * The [Raspberry Pi Pico SDK](https://github.com/raspberrypi/pico-sdk)
-  2.2.0 or later, checked out next to this repository as `../pico-sdk`
+  2.2.0 or later, next to this repository as `../pico-sdk` (its submodules
+  aren't needed)
 
 ```sh
+git clone -b 2.2.0 https://github.com/raspberrypi/pico-sdk
 git clone --recursive https://github.com/sixvolts/fruitjam-mac-IIpi
 cd fruitjam-mac-IIpi
 ./build.sh
 ```
 
-The firmware lands in `build/mac-iipi.uf2`.  Settings for CMake go after
-`--`, for example `./build.sh -- -DMAC030_CHIME=`; `CMakeLists.txt` lists
-them.  If the SDK is somewhere else, set `PICO_SDK_PATH`.
+The firmware lands in `build/mac-iipi.uf2`.  The first build also downloads
+and builds `picotool` (into `./picotool`), which needs a network connection
+and takes a few minutes.  If you cloned without `--recursive`, run
+`git submodule update --init` first.  If the SDK is somewhere else, set
+`PICO_SDK_PATH`.
+
+Settings for CMake go after `--`, for example:
+
+* `./build.sh -- -DMAC030_CHIME=` builds without the startup chime;
+  `-DMAC030_CHIME=/path/to/chime.wav` uses a different sound (8- or 16-bit
+  PCM, any rate).
+* `CMakeLists.txt` lists the others.
 
 **About overclocking:** the Mac IIpi runs the RP2350 at 264MHz, well above
 its rated 150MHz.  Like overclocking a PC, it may shorten the chip's life by
@@ -122,17 +167,24 @@ own discretion.
 
 ### Debug output
 
-The firmware reports its progress on UART0 (TX on GPIO 44, 115200 baud).
-To use the labelled D8/D9 pins instead, build with
-`./build.sh -- -DUART=1 -DUART_TX=8 -DUART_RX=9`.  With
-`-DREMOTE_BOOTSEL=1` as well, `tools/flash.sh FILE.uf2` can reboot the board
-into its flashing mode over that UART, so you don't have to press buttons.
-`./build.sh -p` adds a once-a-second speed report (emulated MIPS).
+The firmware reports its progress, and why it stopped if it did, on UART0:
+TX on pin A4 (GPIO 44), 115200 baud, through any 3.3V USB-serial adapter.
+To use the D8/D9 pins instead, build with
+`./build.sh -- -DUART=1 -DUART_TX=8 -DUART_RX=9`.
 
-### Testing on a Mac
+For development:
+
+* `./build.sh -p` adds a once-a-second speed report (emulated MIPS); its
+  firmware is `build_perf/mac-iipi-perf.uf2`.
+* With `-DREMOTE_BOOTSEL=1` as well as the D8/D9 UART, `tools/flash.sh
+  FILE.uf2` reboots the board into its flashing mode over that UART and
+  copies the file, so you don't have to press buttons.  It is written for
+  macOS and a Raspberry Pi Debug Probe.
+
+### Running on macOS (for development)
 
 The Mac IIpi also builds as a macOS program, from the same code, for testing
-without the board (macOS only for now):
+without the board:
 
 ```sh
 make -C src/mac030 test          # unit tests
@@ -174,8 +226,10 @@ The Mac IIpi was developed with help from Claude, Anthropic's AI assistant.
 
 ## Licence
 
-The code written for this project is under the MIT licence (`LICENSE`).
-Basilisk II and the code that builds with it are under GPLv2, so a Mac IIpi
-firmware image as a whole is distributed under GPLv2.  `THIRD-PARTY.md` lists
-which files are under which licence.  The startup chime is a recording of
-Apple's Macintosh II startup sound and is not covered by either licence.
+Most of the code written for this project is under the MIT licence
+(`LICENSE`).  Basilisk II, and the files written to build with it (listed in
+`THIRD-PARTY.md`), are under the GNU GPL, version 2 or later, so a Mac IIpi
+firmware image as a whole is distributed under GPLv2 or later.
+`THIRD-PARTY.md` lists which files are under which licence.  The startup
+chime is a recording of Apple's Macintosh II startup sound and is not covered
+by either licence.

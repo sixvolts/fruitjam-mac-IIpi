@@ -227,7 +227,7 @@ void mac030_msg_draw(uint8_t *fb, uint32_t row_bytes, const char *text, const ch
 const char mac030_msg_shut_down[] = "It is now safe to switch off your Mac IIpi.";
 const char mac030_msg_stopped[] =
 	"The Mac IIpi's emulator stopped.\n\n"
-	"The serial log says why.";
+	"Its debug output (pin A4, 115200 baud) says why.";
 
 void mac030_msg_show(uint8_t *fb, const char *text, const char *button)
 {

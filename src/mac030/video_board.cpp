@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /* One 640x480 monitor (1-bit or 8-bit) for the 030 machine, with its frame buffer in
  * host memory (SRAM on the board) at Mac address MEMMAP_FB_MAC.  Replaces
  * SDL/video_sdl2.cpp.  Scan-out is the build's job (HSTX on the board). */

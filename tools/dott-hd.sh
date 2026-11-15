@@ -1,6 +1,6 @@
 #!/bin/sh
 # Build the hard-disk image for the Day of the Tentacle desktop check
-# (milestone 1 in docs/PLAN-030.md).
+# (milestone 1 in docs/PLAN-030.md); a development tool.
 #
 # Copies SRC_HD to OUT_HD, then copies the game's application and its hidden
 # data file from the CD image into OUT_HD's root through MacBinary, which

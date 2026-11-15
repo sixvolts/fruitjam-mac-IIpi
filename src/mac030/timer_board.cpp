@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /* Basilisk II's timer host functions for the 030 machine: tm_time_t is
  * microseconds since boot (sysdeps.h).  Replaces Unix/timer_unix.cpp. */
 #include "sysdeps.h"

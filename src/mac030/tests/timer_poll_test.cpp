@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /* Time Manager deadlines polled from the CPU loop (plan Task 3; Review Focus 2).
  * Links Basilisk's timer.cpp with a fake clock and a fake Execute68k. */
 #include "sysdeps.h"

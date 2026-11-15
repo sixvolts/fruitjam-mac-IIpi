@@ -152,7 +152,7 @@ void mf_close(void *f)
 
 bool mf_save(const char *path, const void *buf, size_t len)
 {
-	FIL f;
+	static FIL f;	/* not on core 1's stack: a FIL is over 500 bytes */
 	UINT n = 0;
 	/* Overwrite in place: FA_CREATE_ALWAYS frees and reallocates the file's
 	 * cluster every save, several card writes for a 256-byte XPRAM */

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /* Basilisk II's Sys_* disk calls on the file interface (files.h).  The 030
  * machine has fixed disk images (prefs_board.cpp) and no floppies or
  * CD-ROMs. */

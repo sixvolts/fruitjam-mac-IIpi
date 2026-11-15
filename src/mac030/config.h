@@ -1,4 +1,4 @@
-/* Basilisk II configuration for the 030 machine (pico-mac milestone 2).
+/* Basilisk II configuration for the 030 machine (the Mac IIpi).
  * One configuration for the firmware, prep030 and mac030-host. */
 #ifndef MAC030_CONFIG_H
 #define MAC030_CONFIG_H

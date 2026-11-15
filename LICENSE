@@ -22,6 +22,8 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-This licence covers the code written for pico-mac and the Mac IIpi.  Some
-parts of this repository are under other licences, including GPLv2; see
-THIRD-PARTY.md for which files and what that means for the firmware.
+This licence covers most of the code written for pico-mac and the Mac IIpi.
+Some parts of this repository, including files written for it that build with
+Basilisk II, are under other licences (among them the GNU GPL, version 2 or
+later); THIRD-PARTY.md lists which files and what that means for the
+firmware.

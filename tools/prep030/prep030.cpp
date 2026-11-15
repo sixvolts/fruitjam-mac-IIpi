@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /* prep030: patch the user's own Mac IIsi ROM for the 030 machine, once, on
  * their Mac (spec: the prep step).  Runs Basilisk II's CheckROM and
  * PatchROM with the board's memory map and settings, then writes

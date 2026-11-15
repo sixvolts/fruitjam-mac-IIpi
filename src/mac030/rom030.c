@@ -34,7 +34,7 @@ const char *rom030_message(rom030_err_t e)
 	case ROM030_NO_HEADER:   return "ROM: no patched ROM in flash; run tools/prep030.sh with your IIsi ROM and flash rom030.uf2";
 	case ROM030_BAD_VERSION: return "ROM: patched ROM is from another firmware version; re-run tools/prep030.sh and flash rom030.uf2";
 	case ROM030_BAD_CRC:     return "ROM: patched ROM in flash is damaged; re-run tools/prep030.sh and flash rom030.uf2";
-	case ROM030_WRONG_RAM:   return "ROM: patched ROM is for a different RAM size; re-run tools/prep030.sh with --ram-mb and flash rom030.uf2";
+	case ROM030_WRONG_RAM:   return "ROM: patched ROM is for a different RAM size; re-run tools/prep030.sh YOUR.rom MB and flash rom030.uf2";
 	}
 	return "ROM: unknown error";
 }
@@ -49,7 +49,7 @@ const char *rom030_check_message(const rom030_header_t *h, uint32_t ram_size)
 	if (h->ram_size != ram_size) {
 		snprintf(buf, sizeof buf,
 			 "ROM: patched ROM is for %u MB of RAM but this firmware has %u MB; "
-			 "re-run tools/prep030.sh with --ram-mb %u and flash rom030.uf2",
+			 "re-run tools/prep030.sh YOUR.rom %u and flash rom030.uf2",
 			 (unsigned)(h->ram_size >> 20), (unsigned)(ram_size >> 20), (unsigned)(ram_size >> 20));
 		return buf;
 	}

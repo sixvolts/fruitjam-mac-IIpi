@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /* The 640x480 monitor (1-bit and 8-bit), and ROM writes that must not touch a
  * read-only ROM (plan Task 6; Review Focus 1). */
 #include "sysdeps.h"

@@ -60,6 +60,7 @@ volatile uint32_t hid_reports[CFG_TUH_HID], hid_empty_reports[CFG_TUH_HID], hid_
  * prints them from mac030_input_poll (hid_log_drain). */
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 #include "hardware/sync.h"
 enum { HID_LOG_LINES = 16, HID_LOG_LEN = 64 };
 static char hid_log_buf[HID_LOG_LINES][HID_LOG_LEN];
@@ -89,9 +90,10 @@ void hid_log_drain(void)
 #define HID_PRINTF hid_log
 const int hid_interfaces = CFG_TUH_HID;
 
-static void process_kbd_report(hid_keyboard_report_t const *report);
+static void process_kbd_report(uint8_t dev_addr, uint8_t instance, hid_keyboard_report_t const *report);
 static void process_mouse_report(hid_mouse_report_t const * report);
 static void process_generic_report(uint8_t dev_addr, uint8_t instance, uint8_t const* report, uint16_t len);
+static void kbd_unplugged(uint8_t dev_addr, uint8_t instance);
 
 void hid_app_task(void)
 {
@@ -137,6 +139,7 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const* desc_re
 void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance)
 {
         HID_PRINTF("HID device address = %d, instance = %d is unmounted\r\n", dev_addr, instance);
+        kbd_unplugged(dev_addr, instance);
 }
 
 // Invoked when received report from device via interrupt endpoint
@@ -163,7 +166,7 @@ void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t instance, uint8_t cons
         case HID_ITF_PROTOCOL_KEYBOARD:
                 TU_LOG2("HID receive boot keyboard report\r\n");
                 if (len >= sizeof(hid_keyboard_report_t))
-                        process_kbd_report( (hid_keyboard_report_t const*) report );
+                        process_kbd_report(dev_addr, instance, (hid_keyboard_report_t const*) report);
                 break;
 
         case HID_ITF_PROTOCOL_MOUSE:
@@ -190,89 +193,62 @@ void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t instance, uint8_t cons
 // Keyboard
 //--------------------------------------------------------------------+
 
-static inline bool find_key_in_report(hid_keyboard_report_t const *report, uint8_t keycode)
-{
-        for(uint8_t i=0; i<6; i++)
-        {
-                if (report->keycode[i] == keycode)  return true;
-        }
+/* One report state per keyboard interface, so two keyboards (or a
+ * composite device) don't release each other's keys */
+#define KBD_SLOTS 4
+static struct {
+        bool used;
+        uint8_t dev_addr, instance;
+        kbd_report_state_t state;
+} kbds[KBD_SLOTS];
 
-        return false;
+static kbd_report_state_t *kbd_state(uint8_t dev_addr, uint8_t instance)
+{
+        int free_slot = -1;
+        for (int i = 0; i < KBD_SLOTS; i++) {
+                if (kbds[i].used && kbds[i].dev_addr == dev_addr && kbds[i].instance == instance)
+                        return &kbds[i].state;
+                if (!kbds[i].used && free_slot < 0)
+                        free_slot = i;
+        }
+        if (free_slot < 0)
+                return NULL;
+        kbds[free_slot].used = true;
+        kbds[free_slot].dev_addr = dev_addr;
+        kbds[free_slot].instance = instance;
+        memset(&kbds[free_slot].state, 0, sizeof kbds[free_slot].state);
+        return &kbds[free_slot].state;
 }
 
-static void process_kbd_report(hid_keyboard_report_t const *report)
+static void process_kbd_report(uint8_t dev_addr, uint8_t instance, hid_keyboard_report_t const *report)
 {
-        /* Previous report is stored to compare against for key release: */
-        static hid_keyboard_report_t prev_report = { 0, 0, {0} };
+        kbd_report_state_t *s = kbd_state(dev_addr, instance);
+        if (s)
+                kbd_report(s, report->modifier, report->keycode);
+}
 
-        for(uint8_t i=0; i<6; i++) {
-                if (report->keycode[i]) {
-                        if (find_key_in_report(&prev_report, report->keycode[i])) {
-                                /* Key held */
-                        } else {
-                                /* printf("Key pressed: %02x\n", report->keycode[i]); */
-                                kbd_queue_push(report->keycode[i], true);
-                        }
+/* A keyboard went away: release what it held */
+static void kbd_unplugged(uint8_t dev_addr, uint8_t instance)
+{
+        for (int i = 0; i < KBD_SLOTS; i++)
+                if (kbds[i].used && kbds[i].dev_addr == dev_addr && kbds[i].instance == instance) {
+                        kbd_report_release_all(&kbds[i].state);
+                        kbds[i].used = false;
                 }
-                if (prev_report.keycode[i] && !find_key_in_report(report, prev_report.keycode[i])) {
-                        /* printf("Key released: %02x\n", prev_report.keycode[i]); */
-                        kbd_queue_push(prev_report.keycode[i], false);
-                }
-        }
-        uint8_t mod_change = report->modifier ^ prev_report.modifier;
-        /* Each modifier as its own key (bit i is HID code 0xE0 + i), so
-         * the 030 machine's keymap can tell when both Shifts are up */
-        for (int i = 0; i < 8; i++)
-                if (mod_change & (1u << i))
-                        kbd_queue_push(HID_KEY_CONTROL_LEFT + i, (report->modifier >> i) & 1);
-        mod_change = 0;
-        if (mod_change) {
-                uint8_t mp = mod_change & report->modifier;
-                uint8_t mr = mod_change & prev_report.modifier;
-                if (mp) {
-                        /* printf("Modifiers pressed %02x\n", mp); */
-                        mp = (mp | (mp >> 4)) & 0xf; /* Don't care if left or right :P */
-                        if (mp & 1)
-                                kbd_queue_push(HID_KEY_CONTROL_LEFT, true);
-                        if (mp & 2)
-                                kbd_queue_push(HID_KEY_SHIFT_LEFT, true);
-                        if (mp & 4)
-                                kbd_queue_push(HID_KEY_ALT_LEFT, true);
-                        if (mp & 8)
-                                kbd_queue_push(HID_KEY_GUI_LEFT, true);
-                }
-                if (mr) {
-                        /* printf("Modifiers released %02x\n", mr); */
-                        mr = (mr | (mr >> 4)) & 0xf;
-                        if (mr & 1)
-                                kbd_queue_push(HID_KEY_CONTROL_LEFT, false);
-                        if (mr & 2)
-                                kbd_queue_push(HID_KEY_SHIFT_LEFT, false);
-                        if (mr & 4)
-                                kbd_queue_push(HID_KEY_ALT_LEFT, false);
-                        if (mr & 8)
-                                kbd_queue_push(HID_KEY_GUI_LEFT, false);
-                }
-        }
-        prev_report = *report;
 }
 
 //--------------------------------------------------------------------+
 // Mouse
 //--------------------------------------------------------------------+
 
-/* Exported for use by other thread! */
-int cursor_x = 0;
-int cursor_y = 0;
-int cursor_button = 0;
+/* Read by core 1 (src/mac030/input.cpp); written only here, on core 0 */
+volatile int cursor_x = 0;
+volatile int cursor_y = 0;
+volatile int cursor_button = 0;
 
 
 static void process_mouse_report(hid_mouse_report_t const * report)
 {
-        static hid_mouse_report_t prev_report = { 0 };
-        uint8_t button_changed_mask = report->buttons ^ prev_report.buttons;
-        /* report->wheel can be used too... */
-
         /* Either button clicks, and the whole movement goes to the Mac,
          * whose Mouse control panel sets the tracking speed */
         cursor_button = !!(report->buttons & (MOUSE_BUTTON_LEFT | MOUSE_BUTTON_RIGHT));
@@ -285,7 +261,8 @@ static void process_mouse_report(hid_mouse_report_t const * report)
 //--------------------------------------------------------------------+
 static void process_generic_report(uint8_t dev_addr, uint8_t instance, uint8_t const* report, uint16_t len)
 {
-        (void) dev_addr;
+        if (len == 0)
+                return;
 
         uint8_t const rpt_count = hid_info[instance].report_count;
         tuh_hid_report_info_t* rpt_info_arr = hid_info[instance].report_info;
@@ -334,13 +311,15 @@ static void process_generic_report(uint8_t dev_addr, uint8_t instance, uint8_t c
                 case HID_USAGE_DESKTOP_KEYBOARD:
                         TU_LOG1("HID receive keyboard report\r\n");
                         // Assume keyboard follow boot report layout
-                        process_kbd_report( (hid_keyboard_report_t const*) report );
+                        if (len >= sizeof(hid_keyboard_report_t))
+                                process_kbd_report(dev_addr, instance, (hid_keyboard_report_t const*) report);
                         break;
 
                 case HID_USAGE_DESKTOP_MOUSE:
                         TU_LOG1("HID receive mouse report\r\n");
                         // Assume mouse follow boot report layout
-                        process_mouse_report( (hid_mouse_report_t const*) report );
+                        if (len >= 3)   /* buttons, x, y */
+                                process_mouse_report( (hid_mouse_report_t const*) report );
                         break;
 
                 default: break;

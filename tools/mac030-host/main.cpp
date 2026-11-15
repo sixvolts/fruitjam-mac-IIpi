@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /* mac030-host: the 030 machine's board layer as a macOS program (plan
  * Task 8).  Same code as the firmware (src/mac030, external/basilisk) with
  * files on stdio and the screen written to a PNG.  The ROM is read-only, as

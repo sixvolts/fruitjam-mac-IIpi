@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 /* The 030 machine's start-up on the board (core 1): memory map, Basilisk's
  * InitAll with the ROM in flash, and the paged opcode table in SRAM. */
 #include "sysdeps.h"

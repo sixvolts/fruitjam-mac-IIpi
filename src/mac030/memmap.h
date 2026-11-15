@@ -39,6 +39,9 @@ extern memmap_t memmap;	/* the current map; read-only outside memmap.c */
 void     memmap_init(const memmap_t *m);
 /* Host pointer for [mac, mac+len), or NULL unless the range lies in one region. */
 uint8_t *memmap_mac2host(uint32_t mac, uint32_t len);
+/* As memmap_mac2host, but NULL for the ROM: for host code that writes into
+ * Mac memory on the Mac's behalf (disk reads into ioBuffer). */
+uint8_t *memmap_mac2host_writable(uint32_t mac, uint32_t len);
 /* Mac address of a host pointer inside a region, or MEMMAP_NONE. */
 uint32_t memmap_host2mac(const uint8_t *host);
 /* Host pointer for [mac, mac+len) if it lies wholly in the frame buffer,
