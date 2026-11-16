@@ -454,8 +454,10 @@ extern "C" int basilisk_illg(int opcode)
 
 // A-line traps.  Basilisk II has no Egret, so _EgretDispatch (A092) is
 // unimplemented with Egret ROMs (IIsi, Classic II, LC); report success
-// instead of letting the Mac bomb.  TODO: a real Egret driver (PRAM,
-// clock, ADB).
+// instead of letting the Mac bomb.  System 7.1 installs the ROM's own
+// _EgretDispatch, which then waits for Egret hardware that isn't there, so
+// the stub takes the trap whatever is installed.  TODO: a real Egret
+// driver (PRAM, clock, ADB).
 static int __attribute__((noinline)) egret_stub(void);
 
 // Every A-line trap passes here first, so keep the check in SRAM and the
@@ -469,10 +471,6 @@ extern "C" int MAC030_FAST(basilisk_aline)(int opcode)
 
 static int egret_stub(void)
 {
-	uint32 unimpl = ReadMacInt32(0xe00 + 0x9f * 4);
-	if (ReadMacInt32(0x400 + 0x92 * 4) != unimpl)
-		return 0;	// The system installed a real one
-
 	static unsigned int logged;
 	uint32 pb = m68k_get_reg(NULL, M68K_REG_A0);
 	if (logged++ < 60)

@@ -134,11 +134,19 @@ bool InitAll(const char *vmdir)
 
 	// Set boot volume
 	int16 i16 = PrefsFindInt32("bootdrive");
+#if MAC030
+	// mac030: no preference (0) keeps the disk the Startup Disk control
+	// panel saved in PRAM, rather than resetting it at every power-on
+	if (i16 || PrefsFindInt32("bootdriver")) {
+#endif
 	XPRAM[0x78] = i16 >> 8;
 	XPRAM[0x79] = i16 & 0xff;
 	i16 = PrefsFindInt32("bootdriver");
 	XPRAM[0x7a] = i16 >> 8;
 	XPRAM[0x7b] = i16 & 0xff;
+#if MAC030
+	}
+#endif
 
 	// Init drivers
 	SonyInit();

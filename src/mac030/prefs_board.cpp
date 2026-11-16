@@ -6,6 +6,7 @@
 #include "files.h"
 #include "disks.h"
 #include <string>
+#include <strings.h>
 #include <vector>
 using std::string;
 using std::vector;
@@ -19,12 +20,32 @@ prefs_desc platform_prefs_items[] = {
 	{NULL, TYPE_END, false, NULL}
 };
 
-/* The disks: mac030/hd.img, then the other .img files in mac030 (disks.h) */
+/* The disks: the startup disk (mac030/hd.img, or the one mac030/startup.txt
+ * names), then the other .img files in mac030 (disks.h).  The IIsi's
+ * Startup Disk control panel only knows SCSI disks and floppies, so it
+ * can't choose between these. */
 static void collect(const char *name, void *ctx)
 {
 	vector<string> *names = (vector<string> *)ctx;
 	if (mac030_is_disk(name) && names->size() < 16)
 		names->push_back(name);
+}
+
+/* The disk named in mac030/startup.txt, or "" */
+static string startup_name(void)
+{
+	bool ro;
+	void *f = mf_open("mac030/startup.txt", false, &ro);
+	if (!f)
+		return "";
+	char text[256], name[128];
+	int len = (int)mf_read(f, text, 0, sizeof text);
+	mf_close(f);
+	if (!mac030_startup_name(text, len, name, sizeof name)) {
+		printf("mac030: startup.txt doesn't name a disk image; starting from hd.img\n");
+		return "";
+	}
+	return name;
 }
 
 static void add_disks(void)
@@ -34,8 +55,12 @@ static void add_disks(void)
 	vector<const char *> p;
 	for (size_t i = 0; i < names.size(); i++)
 		p.push_back(names[i].c_str());
+	string first = startup_name();
 	const char *disks[MAC030_MAX_DISKS];
-	int n = mac030_disk_pick(p.data(), (int)p.size(), disks, MAC030_MAX_DISKS);
+	int n = mac030_disk_pick(p.data(), (int)p.size(), first.empty() ? NULL : first.c_str(),
+				 disks, MAC030_MAX_DISKS);
+	if (!first.empty() && (n == 0 || strcasecmp(disks[0], first.c_str())))
+		printf("mac030: startup.txt names %s, which isn't in mac030; starting from hd.img\n", first.c_str());
 	for (int i = 0; i < n; i++) {
 		string path = string("mac030/") + disks[i];
 		printf("mac030: disk %d: %s\n", i + 1, path.c_str());

@@ -172,6 +172,10 @@ void EmulOp(uint16 opcode, M68kRegisters *r)
 					D(bug("Write XPRAM %02x<-%02lx\n", reg, r->d[2] & 0xff));
 					if (reg == 0x8a && !TwentyFourBitAddressing)
 						r->d[2] |= 0x05;	// 32bit mode is always enabled if possible
+#if MAC030
+					if (reg >= 0x78 && reg <= 0x7b && XPRAM[reg] != (uint8)r->d[2])
+						printf("mac030: startup disk PRAM %02x <- %02x\n", reg, (unsigned)(r->d[2] & 0xff));
+#endif
 					XPRAM[reg] = r->d[2];
 				}
 			} else {
@@ -200,7 +204,13 @@ void EmulOp(uint16 opcode, M68kRegisters *r)
 				} else
 					D(bug("RTC %s op %d, d1 %08lx d2 %08lx\n", is_read ? "read" : "write", reg, r->d[1], r->d[2]));
 			}
+#if !MAC030
 			r->d[0] = 0;
+#endif
+			// mac030: the ROM's routine leaves D0 alone, and the IIsi ROM's
+			// _ReadXPRam/_WriteXPRam keep the PRAM address in D0 from one
+			// byte to the next; clearing it sent every byte after the
+			// first to PRAM byte 1 (Startup Disk's choice never landed)
 			r->d[1] = r->d[2];
 			break;
 		}

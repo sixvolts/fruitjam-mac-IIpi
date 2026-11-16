@@ -78,7 +78,8 @@ from the ROM is built into the firmware.
    System 7.5.3 disk in it as `hd.img`.  Leave it writable: a read-only disk
    locks the Mac out of saving anything.  Every other `.img` file in
    `mac030/` is mounted too, after `hd.img` and in name order, up to four
-   disks.
+   disks.  The Mac starts from `hd.img` (see
+   [Choosing the startup disk](#choosing-the-startup-disk) for another).
 
 6. **Start it.**  Put the card in, plug the keyboard and mouse into the
    Fruit Jam's USB-A ports, and power on (or tap Reset).  You hear the chime,
@@ -127,6 +128,20 @@ in front of the data need converting to raw first.
   and every 10 minutes, so after the board has been off, the clock is behind
   by the time it was off.  Without that file the clock starts at 1 January 2026.
 * **Settings** from the control panels (PRAM) are kept in `mac030/xpram.bin`.
+
+### Choosing the startup disk
+
+The Mac IIpi starts from `hd.img`.  To start from another disk in
+`mac030/`, say a System 7.1 disk called `sys71.img`, put a text file called
+`startup.txt` in `mac030/` holding just that name:
+
+```
+sys71.img
+```
+
+The other disks still mount.  Delete the file, or empty it, to go back to
+`hd.img`.  The Startup Disk control panel can't do this: on a Mac IIsi it
+only knows SCSI disks, and beeps when you choose one of the Mac IIpi's.
 
 ## Building
 
