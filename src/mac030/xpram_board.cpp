@@ -6,6 +6,7 @@
 #include "sysdeps.h"
 #include "xpram.h"
 #include "files.h"
+#include "disk.h"
 
 static const char XPRAM_PATH[] = "mac030/xpram.bin";
 static uint8 last_saved[XPRAM_SIZE];
@@ -46,6 +47,11 @@ extern "C" void mac030_xpram_poll(void)
 {
 	if (retry_wait && --retry_wait)
 		return;
-	if (memcmp(XPRAM, last_saved, XPRAM_SIZE) != 0)
+	if (memcmp(XPRAM, last_saved, XPRAM_SIZE) != 0) {
+		/* The Startup Disk control panel's choice: drive number and
+		 * driver refnum (disk.cpp writes startup.txt) */
+		if (memcmp(XPRAM + 0x78, last_saved + 0x78, 4) != 0)
+			DiskStartupChanged();
 		SaveXPRAM();
+	}
 }

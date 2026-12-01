@@ -36,6 +36,11 @@ extern void DiskInterrupt(void);
 extern bool DiskMountVolume(void *fh);
 
 extern int16 DiskOpen(uint32 pb, uint32 dce);
+#if MAC030
+// The startup disk in PRAM (0x78-0x7b) changed: the Startup Disk control
+// panel chose one of ours
+extern void DiskStartupChanged(void);
+#endif
 extern int16 DiskPrime(uint32 pb, uint32 dce);
 extern int16 DiskControl(uint32 pb, uint32 dce);
 extern int16 DiskStatus(uint32 pb, uint32 dce);

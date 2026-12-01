@@ -26,6 +26,12 @@ int mac030_disk_pick(const char *const *names, int n, const char *first,
  * it doesn't fit. */
 int mac030_startup_name(const char *text, int len, char *out, int outlen);
 
+/* prefs_board.cpp: the startup disk's file name (the first disk mounted),
+ * and choosing another, which rewrites mac030/startup.txt.  The next
+ * Restart starts from it. */
+const char *mac030_startup_disk(void);
+void mac030_set_startup_disk(const char *name);
+
 #ifdef __cplusplus
 }
 #endif

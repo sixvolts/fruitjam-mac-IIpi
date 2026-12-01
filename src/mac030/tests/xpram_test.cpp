@@ -8,7 +8,8 @@ extern "C" {
 }
 extern "C" void mac030_xpram_poll(void);
 
-static int saves;
+static int saves, startup_changes;
+void DiskStartupChanged(void) { startup_changes++; }
 static bool save_ok = true;
 static uint8_t saved[256];
 extern "C" {
@@ -69,5 +70,18 @@ int main(void)
 	mac030_xpram_poll();
 	SaveXPRAM();
 	CHECK(saves == 6);
+
+	/* The Startup Disk control panel's bytes (0x78-0x7b) changing tells
+	 * the disk driver, once, before the save; other bytes don't */
+	save_ok = true;
+	SaveXPRAM();
+	CHECK(startup_changes == 0);
+	XPRAM[0x7b] = 0xc1;
+	mac030_xpram_poll();
+	CHECK(startup_changes == 1 && saved[0x7b] == 0xc1);
+	mac030_xpram_poll();
+	XPRAM[0x77] = 1;
+	mac030_xpram_poll();
+	CHECK(startup_changes == 1);
 	return CHECK_DONE("xpram_test");
 }

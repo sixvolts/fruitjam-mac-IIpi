@@ -365,12 +365,28 @@ static const uint8 sony_driver[] = {	// Replacement for .Sony driver
 static const uint8 disk_driver[] = {	// Generic disk driver
 	// Driver header
 	DiskDriverFlags >> 8, DiskDriverFlags & 0xff, 0, 0, 0, 0, 0, 0,
+#if MAC030
+	// Named .EDISK: the Startup Disk control panels of System 7.1 and
+	// 7.5 only save a choice for SCSI disks, slot devices and the
+	// drivers .Sony and .EDisk (and .ATDrvr in 7.5), compared ignoring
+	// case.  The System looks for RAM disks (.EDisk, Apple's RAM disk
+	// driver) by comparing the name exactly, so the capitals keep it
+	// from warning that these disks' contents are lost at Restart.  The
+	// IIsi ROM has no .EDisk of its own.
+	0x00, 0x1a,							// Open() offset
+	0x00, 0x1e,							// Prime() offset
+	0x00, 0x22,							// Control() offset
+	0x00, 0x2e,							// Status() offset
+	0x00, 0x54,							// Close() offset
+	0x06, 0x2e, 0x45, 0x44, 0x49, 0x53, 0x4b, 0x00,	// ".EDISK", padded
+#else
 	0x00, 0x18,							// Open() offset
 	0x00, 0x1c,							// Prime() offset
 	0x00, 0x20,							// Control() offset
 	0x00, 0x2c,							// Status() offset
 	0x00, 0x52,							// Close() offset
 	0x05, 0x2e, 0x44, 0x69, 0x73, 0x6b,	// ".Disk"
+#endif
 
 	// Open()
 	M68K_EMUL_OP_DISK_OPEN >> 8, M68K_EMUL_OP_DISK_OPEN & 0xff,

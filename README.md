@@ -131,17 +131,18 @@ in front of the data need converting to raw first.
 
 ### Choosing the startup disk
 
-The Mac IIpi starts from `hd.img`.  To start from another disk in
-`mac030/`, say a System 7.1 disk called `sys71.img`, put a text file called
-`startup.txt` in `mac030/` holding just that name:
+The Mac IIpi starts from `hd.img` until you choose another disk in the
+Startup Disk control panel; Restart then starts from that one.  The choice
+is kept in `mac030/startup.txt`, a text file holding the disk's name, for
+example:
 
 ```
 sys71.img
 ```
 
-The other disks still mount.  Delete the file, or empty it, to go back to
-`hd.img`.  The Startup Disk control panel can't do this: on a Mac IIsi it
-only knows SCSI disks, and beeps when you choose one of the Mac IIpi's.
+You can also write the file yourself, on your computer, to choose before
+the Mac starts.  The other disks still mount.  Delete the file, or empty
+it, to go back to `hd.img`.
 
 ## Building
 

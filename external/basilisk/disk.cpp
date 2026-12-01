@@ -30,6 +30,8 @@
 
 #include <string.h>
 #include <vector>
+#include <string>
+#include <algorithm>
 
 #ifndef NO_STD_NAMESPACE
 using std::vector;
@@ -41,6 +43,11 @@ using std::vector;
 #include "sys.h"
 #include "prefs.h"
 #include "disk.h"
+#if MAC030
+#include "xpram.h"
+#include "disks.h"
+#include <strings.h>
+#endif
 
 #define DEBUG 0
 #include "debug.h"
@@ -84,6 +91,9 @@ struct disk_drive_info {
 	bool to_be_mounted;	// Flag: drive must be mounted in accRun
 	bool read_only;		// Flag: force write protection
 	uint32 status;		// Mac address of drive status record
+#if MAC030
+	std::string name;	// File name, without the folder (disks.h)
+#endif
 };
 
 // List of drives handled by this driver
@@ -167,6 +177,12 @@ void DiskInit(void)
 		void *fh = Sys_open(str, read_only);
 		if (fh)
 			drives.push_back(disk_drive_info(fh, SysIsReadOnly(fh)));
+#if MAC030
+		if (fh) {
+			const char *slash = strrchr(str, '/');
+			drives.back().name = slash ? slash + 1 : str;
+		}
+#endif
 	}
 }
 
@@ -256,6 +272,16 @@ int16 DiskOpen(uint32 pb, uint32 dce)
 
 	// Install drives
 	drive_vec::iterator info, end = drives.end();
+#if MAC030
+	// mac030: the startup disk first, as the ROM starts from the first
+	// drive in the queue.  At power-on it is first already (prefs_board);
+	// after the Startup Disk control panel chose another, Restart moves it.
+	for (info = drives.begin(); info != end; ++info)
+		if (!strcasecmp(info->name.c_str(), mac030_startup_disk())) {
+			std::rotate(drives.begin(), info, info + 1);
+			break;
+		}
+#endif
 	for (info = drives.begin(); info != end; ++info) {
 
 		info->num = FindFreeDriveNumber(1);
@@ -302,8 +328,32 @@ int16 DiskOpen(uint32 pb, uint32 dce)
 			Execute68kTrap(0xa04e, &r);	// AddDrive()
 		}
 	}
+#if MAC030
+	// PRAM names the startup disk too, so the Startup Disk control panel
+	// shows it selected
+	if (!drives.empty()) {
+		int16 num = drives.front().num;
+		XPRAM[0x78] = num >> 8;
+		XPRAM[0x79] = num & 0xff;
+		XPRAM[0x7a] = (uint16)DiskRefNum >> 8;
+		XPRAM[0x7b] = DiskRefNum & 0xff;
+	}
+#endif
 	return noErr;
 }
+
+#if MAC030
+void DiskStartupChanged(void)
+{
+	int16 num = (int16)((XPRAM[0x78] << 8) | XPRAM[0x79]);
+	int16 ref = (int16)((XPRAM[0x7a] << 8) | XPRAM[0x7b]);
+	if (ref != DiskRefNum)
+		return;
+	drive_vec::iterator info = get_drive_info(num);
+	if (info != drives.end())
+		mac030_set_startup_disk(info->name.c_str());
+}
+#endif
 
 
 /*

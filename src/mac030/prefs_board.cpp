@@ -48,6 +48,25 @@ static string startup_name(void)
 	return name;
 }
 
+static string startup_disk;	/* the first disk mounted */
+
+const char *mac030_startup_disk(void)
+{
+	return startup_disk.c_str();
+}
+
+void mac030_set_startup_disk(const char *name)
+{
+	if (!strcasecmp(name, startup_disk.c_str()))
+		return;
+	startup_disk = name;
+	string text = startup_disk + "\n";
+	if (mf_save("mac030/startup.txt", text.data(), text.size()))
+		printf("mac030: startup disk is now %s (saved in startup.txt)\n", name);
+	else
+		printf("mac030: startup disk is now %s, but startup.txt can't be saved\n", name);
+}
+
 static void add_disks(void)
 {
 	vector<string> names;
@@ -61,6 +80,8 @@ static void add_disks(void)
 				 disks, MAC030_MAX_DISKS);
 	if (!first.empty() && (n == 0 || strcasecmp(disks[0], first.c_str())))
 		printf("mac030: startup.txt names %s, which isn't in mac030; starting from hd.img\n", first.c_str());
+	if (n > 0)
+		startup_disk = disks[0];
 	for (int i = 0; i < n; i++) {
 		string path = string("mac030/") + disks[i];
 		printf("mac030: disk %d: %s\n", i + 1, path.c_str());
