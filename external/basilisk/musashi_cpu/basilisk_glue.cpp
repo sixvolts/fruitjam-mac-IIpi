@@ -255,10 +255,23 @@ static void MAC030_FAST(watch_check)(uint32 addr, uint32 len)
 
 #if MAC030
 /* The frame buffer first: the inline accessors (m68kconf.h) cover only RAM
- * and ROM, so screen drawing lands here, and as one host access it costs a
- * few cycles instead of the region lookup's ~90 */
-#define FB_READ(len, load) { uint8 *f = memmap_fb_ptr(addr, len); if (f) return load; }
-#define FB_WRITE(len, store) { uint8 *f = memmap_fb_ptr(addr, len); if (f) { store; return; } }
+ * and ROM, so screen drawing lands here.  Keep the rare fallback out of line
+ * so the FB fast path compiles as a small leaf function in SRAM. */
+#define FB_READ(len, load) { \
+	uint32 off = addr - MEMMAP_FB_MAC; \
+	if (__builtin_expect(off <= MEMMAP_FB_SIZE - (len), 1)) { \
+		const uint8 *f = memmap.fb + off; \
+		return load; \
+	} \
+}
+#define FB_WRITE(len, store) { \
+	uint32 off = addr - MEMMAP_FB_MAC; \
+	if (__builtin_expect(off <= MEMMAP_FB_SIZE - (len), 1)) { \
+		uint8 *f = memmap.fb + off; \
+		store; \
+		return; \
+	} \
+}
 #else
 #define FB_READ(len, load)
 #define FB_WRITE(len, store)
@@ -270,39 +283,34 @@ static void MAC030_FAST(watch_check)(uint32 addr, uint32 len)
 #define WATCH_CHECK(addr, len) watch_check(addr, len)
 #endif
 
-extern "C" unsigned int MAC030_FAST(bii_read8)(unsigned int addr)
+static unsigned int __attribute__((noinline)) bii_read8_slow(unsigned int addr)
 {
-	FB_READ(1, f[0])
 	uint8 *p = read_addr(addr, 1);
 	return p ? p[0] : 0;
 }
 
-extern "C" unsigned int MAC030_FAST(bii_read16)(unsigned int addr)
+static unsigned int __attribute__((noinline)) bii_read16_slow(unsigned int addr)
 {
-	FB_READ(2, mac030_be16(f))
 	uint8 *p = read_addr(addr, 2);
 	return p ? (p[0] << 8) | p[1] : 0;
 }
 
-extern "C" unsigned int MAC030_FAST(bii_read32)(unsigned int addr)
+static unsigned int __attribute__((noinline)) bii_read32_slow(unsigned int addr)
 {
-	FB_READ(4, mac030_be32(f))
 	uint8 *p = read_addr(addr, 4);
 	return p ? (p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3] : 0;
 }
 
-extern "C" void MAC030_FAST(bii_write8)(unsigned int addr, unsigned int v)
+static void __attribute__((noinline)) bii_write8_slow(unsigned int addr, unsigned int v)
 {
-	FB_WRITE(1, f[0] = v)
 	uint8 *p = write_addr(addr, 1);
 	if (p)
 		p[0] = v;
 	WATCH_CHECK(addr, 1);
 }
 
-extern "C" void MAC030_FAST(bii_write16)(unsigned int addr, unsigned int v)
+static void __attribute__((noinline)) bii_write16_slow(unsigned int addr, unsigned int v)
 {
-	FB_WRITE(2, mac030_st16(f, v))
 	uint8 *p = write_addr(addr, 2);
 	if (p) {
 		p[0] = v >> 8;
@@ -311,9 +319,8 @@ extern "C" void MAC030_FAST(bii_write16)(unsigned int addr, unsigned int v)
 	WATCH_CHECK(addr, 2);
 }
 
-extern "C" void MAC030_FAST(bii_write32)(unsigned int addr, unsigned int v)
+static void __attribute__((noinline)) bii_write32_slow(unsigned int addr, unsigned int v)
 {
-	FB_WRITE(4, mac030_st32(f, v))
 	uint8 *p = write_addr(addr, 4);
 	if (p) {
 		p[0] = v >> 24;
@@ -322,6 +329,42 @@ extern "C" void MAC030_FAST(bii_write32)(unsigned int addr, unsigned int v)
 		p[3] = v;
 	}
 	WATCH_CHECK(addr, 4);
+}
+
+extern "C" unsigned int MAC030_FAST(bii_read8)(unsigned int addr)
+{
+	FB_READ(1, f[0])
+	return bii_read8_slow(addr);
+}
+
+extern "C" unsigned int MAC030_FAST(bii_read16)(unsigned int addr)
+{
+	FB_READ(2, mac030_be16(f))
+	return bii_read16_slow(addr);
+}
+
+extern "C" unsigned int MAC030_FAST(bii_read32)(unsigned int addr)
+{
+	FB_READ(4, mac030_be32(f))
+	return bii_read32_slow(addr);
+}
+
+extern "C" void MAC030_FAST(bii_write8)(unsigned int addr, unsigned int v)
+{
+	FB_WRITE(1, f[0] = v)
+	bii_write8_slow(addr, v);
+}
+
+extern "C" void MAC030_FAST(bii_write16)(unsigned int addr, unsigned int v)
+{
+	FB_WRITE(2, mac030_st16(f, v))
+	bii_write16_slow(addr, v);
+}
+
+extern "C" void MAC030_FAST(bii_write32)(unsigned int addr, unsigned int v)
+{
+	FB_WRITE(4, mac030_st32(f, v))
+	bii_write32_slow(addr, v);
 }
 
 
@@ -374,27 +417,31 @@ extern "C" void mac030_on_60hz(void);
 extern "C" void mac030_on_1hz(void);
 static mac030_clock_t mac030_clock;
 static bool mac030_clock_started;
+static uint64_t mac030_last_us;
 
 static void MAC030_FAST(mac030_poll)(void)
 {
 	uint64_t now = mac030_now_us();
-	if (!mac030_clock_started) {
+	mac030_last_us = now;
+	if (__builtin_expect(!mac030_clock_started, 0)) {
 		mac030_clock_init(&mac030_clock, now);
 		mac030_clock_started = true;
 	}
 	uint32 flags = mac030_clock_poll(&mac030_clock, now, tick_inhibit);
-	if (flags & INTFLAG_60HZ)
-		mac030_on_60hz();
-	if (flags & INTFLAG_1HZ) {
-		WriteMacInt32(0x20c, TimerDateTime());
-		mac030_on_1hz();
+	if (__builtin_expect(flags != 0, 0)) {
+		if (flags & INTFLAG_60HZ)
+			mac030_on_60hz();
+		if (flags & INTFLAG_1HZ) {
+			WriteMacInt32(0x20c, TimerDateTime());
+			mac030_on_1hz();
+		}
 	}
-	if (TimerPollDue(now))
+	if (__builtin_expect(TimerPollDue(now), 0))
 		flags |= INTFLAG_TIMER;
 	/* mac030: the next sound block, when the DAC's ring has room (audio_board.cpp) */
-	if (mac030_audio_want_block())
+	if (__builtin_expect(mac030_audio_want_block(), 0))
 		flags |= INTFLAG_AUDIO;
-	if (flags)
+	if (__builtin_expect(flags != 0, 0))
 		SetInterruptFlag(flags);
 }
 #endif
@@ -405,7 +452,9 @@ static void MAC030_FAST(update_irq)(void)
 	mac030_poll();
 #endif
 	m68k_set_irq(InterruptFlags ? 1 : 0);
+#if !MAC030
 	update_frame_buffer();
+#endif
 }
 
 void TriggerInterrupt(void)
@@ -499,6 +548,12 @@ bool Init680x0(void)
 	m68k_init();
 	m68k_set_cpu_type(M68K_CPU_TYPE_68030);
 	m68k_fpu_present = PrefsFindBool("fpu") ? 1 : 0;
+#if MAC030
+	extern int mac030_atrap_ok;
+	static const uint8 iisi_disp_sig[8] = {0x2f, 0x0a, 0x2f, 0x02, 0x24, 0x6f, 0x00, 0x0a};
+	mac030_atrap_ok = (RAMSize >= 0x2000 && ROMSize >= 0x9a34 &&
+			   memcmp(ROMBaseHost + 0x99b0, iisi_disp_sig, sizeof iisi_disp_sig) == 0);
+#endif
 	fprintf(stderr, "musashi: 68030, FPU %s, RAM %u KB, ROM at %08x\n",
 		m68k_fpu_present ? "on" : "off", RAMSize / 1024, ROMBaseMac);
 	return true;
@@ -589,6 +644,7 @@ void MAC030_FAST(Start680x0)(void)
 	uint64_t last_count = insn_count, report_count = insn_count, report_t = t;
 #if PICO_ON_DEVICE
 	uint64_t report_cycles = 0;
+	uint64_t report_us = mac030_now_us();
 #endif
 
 	InitFrameBufferMapping();
@@ -597,8 +653,21 @@ void MAC030_FAST(Start680x0)(void)
 		update_irq();
 		MAC030_EXECUTE();
 
+#if PICO_ON_DEVICE	/* mac030: reuse mac030_poll's timestamp; avoid 2nd timer read & *1000 */
+		if (__builtin_expect(mac030_last_us - report_us >= 1000000ull, 0)) {
+			uint64_t dt_us = mac030_last_us - report_us;
+			TimerCheckLostWakeup();
+			fprintf(stderr, "musashi: %.2f MIPS est (hook %.2f)\n",
+				(cycle_count - report_cycles) / 8.0 / dt_us,
+				(double)(insn_count - report_count) / dt_us);
+			report_cycles = cycle_count;
+			DottReport();
+			mac030_input_report();
+			report_count = insn_count;
+			report_us = mac030_last_us;
+		}
+#else
 		t = now_ns();
-#if !PICO_ON_DEVICE	/* mac030: no cap, and no nanosleep, on the board */
 		uint64_t sleep_ns = mips_cap_account(&cap, insn_count - last_count, t);
 		last_count = insn_count;
 		if (sleep_ns) {
@@ -606,7 +675,6 @@ void MAC030_FAST(Start680x0)(void)
 					       (long)(sleep_ns % 1000000000ull) };
 			nanosleep(&ts, NULL);
 		}
-#endif
 		if (t - report_t >= 1000000000ull) {
 			TimerCheckLostWakeup();
 			static bool stall_dumped;
@@ -614,14 +682,6 @@ void MAC030_FAST(Start680x0)(void)
 				stall_dumped = true;
 				watch_dump_ring("stalled for 3s");
 			}
-#if PICO_ON_DEVICE	/* mac030: estimate from cycles; the hook count too in MAC030_COUNT_INSNS builds */
-			fprintf(stderr, "musashi: %.2f MIPS est (hook %.2f)\n",
-				(cycle_count - report_cycles) / 8 * 1e3 / (t - report_t),
-				(insn_count - report_count) * 1e3 / (t - report_t));
-			report_cycles = cycle_count;
-			DottReport();
-			mac030_input_report();
-#else
 			if (watch_addr != 0xffffffff)
 				fprintf(stderr, "musashi: %.2f MIPS (cap %s) frames %u\n",
 					(insn_count - report_count) * 1e3 / (t - report_t), cap_name,
@@ -630,7 +690,6 @@ void MAC030_FAST(Start680x0)(void)
 				fprintf(stderr, "musashi: %.2f MIPS (cap %s)\n",
 					(insn_count - report_count) * 1e3 / (t - report_t), cap_name);
 			DottReport();
-#endif
 			report_zeroed = watch_zeroed;
 			if (cap_file && read_cap_file(cap_file, cap_name, sizeof(cap_name))) {
 				mips_cap_init(&cap, mips_cap_parse(cap_name), t);
@@ -639,6 +698,7 @@ void MAC030_FAST(Start680x0)(void)
 			report_count = insn_count;
 			report_t = t;
 		}
+#endif
 	}
 }
 

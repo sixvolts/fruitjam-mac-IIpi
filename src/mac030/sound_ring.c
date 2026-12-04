@@ -2,6 +2,7 @@
  * the acquire/release pairs order the samples against the index that
  * publishes them, across the two cores. */
 #include <string.h>
+#include "config.h"
 #include "sound_ring.h"
 
 #define MASK (SOUND_RING_FRAMES - 1)
@@ -11,12 +12,12 @@ void sound_ring_init(sound_ring_t *r)
 	memset(r, 0, sizeof(*r));
 }
 
-uint32_t sound_ring_level(const sound_ring_t *r)
+uint32_t MAC030_FAST(sound_ring_level)(const sound_ring_t *r)
 {
 	return __atomic_load_n(&r->head, __ATOMIC_ACQUIRE) - __atomic_load_n(&r->tail, __ATOMIC_ACQUIRE);
 }
 
-uint32_t sound_ring_space(const sound_ring_t *r)
+uint32_t MAC030_FAST(sound_ring_space)(const sound_ring_t *r)
 {
 	return SOUND_RING_FRAMES - sound_ring_level(r);
 }

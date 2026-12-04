@@ -84,6 +84,9 @@ void (**instruction_jump_table)(void) = (void (**)(void))m68ki_static_instructio
 /* ======================================================================== */
 
 int  m68k_fpu_present = 1;
+#if MAC030
+int  mac030_atrap_ok = 0;	/* set in Init680x0 when the IIsi ROM dispatcher matches */
+#endif
 int  m68ki_initial_cycles;
 int  m68ki_remaining_cycles = 0;                     /* Number of clocks remaining */
 uint m68ki_tracing = 0;
@@ -1116,7 +1119,7 @@ void m68k_end_timeslice(void)
 /* KS: Modified so that IPL* bits match with mask positions in the SR
  *     and cleaned out remenants of the interrupt controller.
  */
-void m68k_set_irq(unsigned int int_level)
+void M68K_FAST_FUNC(m68k_set_irq)(unsigned int int_level)
 {
 	uint old_level = CPU_INT_LEVEL;
 	CPU_INT_LEVEL = int_level << 8;

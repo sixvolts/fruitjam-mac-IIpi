@@ -66,7 +66,7 @@ void mac030_audio_reset(void)
 }
 
 /* Called every CPU slice (basilisk_glue.cpp): whether to raise INTFLAG_AUDIO */
-bool mac030_audio_want_block(void)
+bool MAC030_FAST(mac030_audio_want_block)(void)
 {
 	if (block_requested || !AudioStatus.num_sources ||
 	    sound_ring_space(&mac030_sound_ring) < AUDIO_BLOCK_FRAMES)

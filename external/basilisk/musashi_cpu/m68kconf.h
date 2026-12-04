@@ -143,8 +143,8 @@ void basilisk_instr_hook(unsigned int pc);
 /* mac030: dispatch through the paged opcode table in SRAM (src/mac030/optable.h) */
 #include "optable.h"
 extern optable_t mac030_optable;
-extern m68k_handler_t mac030_opblocks[];	/* == mac030_optable.blocks, at a fixed address */
-#define M68K_DISPATCH(op) mac030_opblocks[mac030_optable.map[(op) >> 5] + ((op) & 31)]()
+extern m68k_handler_t mac030_opblocks[];
+#define M68K_DISPATCH(op) mac030_optable.map[(op) >> 5][(op) & 31]()
 #endif
 
 #if MAC030
@@ -193,28 +193,39 @@ static inline void mac030_st32(unsigned char *p, unsigned int x)
 { unsigned int v = __builtin_bswap32(x); memcpy(p, &v, 4); }
 static inline unsigned int mac030_rd8(unsigned int a)
 {
-	if (a < MAC030_RAM_SZ) return MAC030_RAM_PTR[a];
-	if (a - MAC030_RAM_SZ < MAC030_ROM_SZ) return MAC030_ROM_PTR[a - MAC030_RAM_SZ];
+	if (__builtin_expect(a < MAC030_RAM_SZ, 1)) return MAC030_RAM_PTR[a];
+	if (__builtin_expect(a - MAC030_RAM_SZ < MAC030_ROM_SZ, 1)) return MAC030_ROM_PTR[a - MAC030_RAM_SZ];
 	return bii_read8(a);
 }
 static inline unsigned int mac030_rd16(unsigned int a)
 {
-	if (a <= MAC030_RAM_SZ - 2) return mac030_be16(MAC030_RAM_PTR + a);
-	if (a - MAC030_RAM_SZ <= MAC030_ROM_SZ - 2) return mac030_be16(MAC030_ROM_PTR + (a - MAC030_RAM_SZ));
+	if (__builtin_expect(a <= MAC030_RAM_SZ - 2, 1)) return mac030_be16(MAC030_RAM_PTR + a);
+	if (__builtin_expect(a - MAC030_RAM_SZ <= MAC030_ROM_SZ - 2, 1)) return mac030_be16(MAC030_ROM_PTR + (a - MAC030_RAM_SZ));
 	return bii_read16(a);
 }
 static inline unsigned int mac030_rd32(unsigned int a)
 {
-	if (a <= MAC030_RAM_SZ - 4) return mac030_be32(MAC030_RAM_PTR + a);
-	if (a - MAC030_RAM_SZ <= MAC030_ROM_SZ - 4) return mac030_be32(MAC030_ROM_PTR + (a - MAC030_RAM_SZ));
+	if (__builtin_expect(a <= MAC030_RAM_SZ - 4, 1)) return mac030_be32(MAC030_RAM_PTR + a);
+	if (__builtin_expect(a - MAC030_RAM_SZ <= MAC030_ROM_SZ - 4, 1)) return mac030_be32(MAC030_ROM_PTR + (a - MAC030_RAM_SZ));
+	return bii_read32(a);
+}
+/* Stack pops always hit RAM; skip the unreachable ROM check */
+static inline unsigned int mac030_rd16_ram(unsigned int a)
+{
+	if (__builtin_expect(a <= MAC030_RAM_SZ - 2, 1)) return mac030_be16(MAC030_RAM_PTR + a);
+	return bii_read16(a);
+}
+static inline unsigned int mac030_rd32_ram(unsigned int a)
+{
+	if (__builtin_expect(a <= MAC030_RAM_SZ - 4, 1)) return mac030_be32(MAC030_RAM_PTR + a);
 	return bii_read32(a);
 }
 static inline void mac030_wr8(unsigned int a, unsigned int v)
-{ if (a < MAC030_RAM_SZ) MAC030_RAM_PTR[a] = v; else bii_write8(a, v); }
+{ if (__builtin_expect(a < MAC030_RAM_SZ, 1)) MAC030_RAM_PTR[a] = v; else bii_write8(a, v); }
 static inline void mac030_wr16(unsigned int a, unsigned int v)
-{ if (a <= MAC030_RAM_SZ - 2) mac030_st16(MAC030_RAM_PTR + a, v); else bii_write16(a, v); }
+{ if (__builtin_expect(a <= MAC030_RAM_SZ - 2, 1)) mac030_st16(MAC030_RAM_PTR + a, v); else bii_write16(a, v); }
 static inline void mac030_wr32(unsigned int a, unsigned int v)
-{ if (a <= MAC030_RAM_SZ - 4) mac030_st32(MAC030_RAM_PTR + a, v); else bii_write32(a, v); }
+{ if (__builtin_expect(a <= MAC030_RAM_SZ - 4, 1)) mac030_st32(MAC030_RAM_PTR + a, v); else bii_write32(a, v); }
 #define m68k_read_memory_8(A)        mac030_rd8(A)
 #define m68k_read_memory_16(A)       mac030_rd16(A)
 #define m68k_read_memory_32(A)       mac030_rd32(A)

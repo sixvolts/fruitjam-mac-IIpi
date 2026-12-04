@@ -22,7 +22,7 @@ uint32_t optable_pack(optable_t *t, m68k_handler_t const *flat,
 			memcpy(blocks + n * 32, src, bytes);
 			n++;
 		}
-		t->map[b] = (uint16_t)(k * 32);
+		t->map[b] = blocks + k * 32;
 	}
 	t->blocks = blocks;
 	t->nblocks = n;

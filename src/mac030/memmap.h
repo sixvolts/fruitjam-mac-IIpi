@@ -44,6 +44,8 @@ uint8_t *memmap_mac2host(uint32_t mac, uint32_t len);
 uint8_t *memmap_mac2host_writable(uint32_t mac, uint32_t len);
 /* Mac address of a host pointer inside a region, or MEMMAP_NONE. */
 uint32_t memmap_host2mac(const uint8_t *host);
+/* Native _BlockMove (memmove in SRAM): returns 1 if handled, 0 to fall back. */
+int      mac030_blockmove(uint32_t src, uint32_t dst, int32_t count);
 /* Host pointer for [mac, mac+len) if it lies wholly in the frame buffer,
  * else NULL: the CPU glue's first test, since screen drawing is the hot
  * case that misses the inline RAM and ROM paths. */

@@ -82,7 +82,7 @@ static unsigned heap_free_kb(void)
 }
 
 /* ---- hooks the CPU glue calls (src/mac030/clock.h, platform.cpp) ---- */
-uint64_t mac030_now_us(void) { return time_us_64(); }
+uint64_t __not_in_flash_func(mac030_now_us)(void) { return time_us_64(); }
 void mac030_on_60hz(void) { mac030_input_poll(); }
 
 void mac030_on_1hz(void)
@@ -264,11 +264,10 @@ void __attribute__((naked)) isr_hardfault(void)
 		"b mac030_hardfault\n");
 }
 
-/* Core 0's work while the Mac runs, and while a stop screen waits */
-static void core0_service(void)
+/* Flash-resident peripherals polled at ~1kHz (every 8th 128us video wake),
+ * keeping core 0 off the shared XIP cache and QSPI bus on the other 7 wakes */
+static void __attribute__((noinline)) core0_slow_poll(void)
 {
-	if (mac030_video_live)
-		video030_fill(mac030_video_fb());
 	tuh_task();
 	hid_app_task();
 #if ENABLE_AUDIO
@@ -277,6 +276,16 @@ static void core0_service(void)
 #if REMOTE_BOOTSEL
 	remote_bootsel_poll();
 #endif
+}
+
+/* Core 0's work while the Mac runs, and while a stop screen waits */
+static void __not_in_flash_func(core0_service)(void)
+{
+	static uint8_t poll_div;
+	if (mac030_video_live)
+		video030_fill(mac030_video_fb());
+	if ((++poll_div & 7u) == 0)
+		core0_slow_poll();
 }
 
 static bool __not_in_flash_func(wake_cb)(repeating_timer_t *t)

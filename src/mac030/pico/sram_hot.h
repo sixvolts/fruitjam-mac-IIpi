@@ -5,6 +5,8 @@
 static inline unsigned int m68ki_get_ea_ix(unsigned int An) MAC030_SRAM_HELPER(m68ki_get_ea_ix);
 static unsigned int m68ki_get_ea_ix_full(unsigned int An, unsigned int extension) MAC030_SRAM_HELPER(m68ki_get_ea_ix_full);	/* M68K_INLINE_BRIEF_EA */
 static inline unsigned int m68ki_init_exception(void) MAC030_SRAM_HELPER(m68ki_init_exception);
+static inline void m68ki_set_sr_noint(unsigned int value) MAC030_SRAM_HELPER(m68ki_set_sr_noint);
+static inline void m68ki_check_interrupts(void) MAC030_SRAM_HELPER(m68ki_check_interrupts);
 static inline void m68ki_push_32(unsigned int value) MAC030_SRAM_HELPER(m68ki_push_32);	/* every A-trap */
 static inline void m68ki_stack_frame_0000(unsigned int pc, unsigned int sr, unsigned int vector) MAC030_SRAM_HELPER(m68ki_stack_frame_0000);
 static inline unsigned int OPER_AY_DI_8(void) MAC030_SRAM_HELPER(OPER_AY_DI_8);
@@ -17,6 +19,8 @@ static inline unsigned int OPER_AW_32(void) MAC030_SRAM_HELPER(OPER_AW_32);
 static inline unsigned int mac030_rd8(unsigned int a) MAC030_SRAM_HELPER(mac030_rd8);
 static inline unsigned int mac030_rd16(unsigned int a) MAC030_SRAM_HELPER(mac030_rd16);
 static inline unsigned int mac030_rd32(unsigned int a) MAC030_SRAM_HELPER(mac030_rd32);
+static inline unsigned int mac030_rd16_ram(unsigned int a) MAC030_SRAM_HELPER(mac030_rd16_ram);
+static inline unsigned int mac030_rd32_ram(unsigned int a) MAC030_SRAM_HELPER(mac030_rd32_ram);
 static inline void mac030_wr8(unsigned int a, unsigned int v) MAC030_SRAM_HELPER(mac030_wr8);
 static inline void mac030_wr16(unsigned int a, unsigned int v) MAC030_SRAM_HELPER(mac030_wr16);
 static inline void mac030_wr32(unsigned int a, unsigned int v) MAC030_SRAM_HELPER(mac030_wr32);

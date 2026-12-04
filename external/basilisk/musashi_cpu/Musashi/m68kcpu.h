@@ -801,9 +801,13 @@ extern jmp_buf m68ki_aerr_trap;
 #if M68K_INT_GT_32_BIT
 	#define CFLAG_ADD_32(S, D, R) ((R)>>24)
 	#define CFLAG_SUB_32(S, D, R) ((R)>>24)
+	#define CFLAG_ADDX_32(S, D, R) ((R)>>24)
+	#define CFLAG_SUBX_32(S, D, R) ((R)>>24)
 #else
-	#define CFLAG_ADD_32(S, D, R) (((S & D) | (~R & (S | D)))>>23)
-	#define CFLAG_SUB_32(S, D, R) (((S & R) | (~D & (S | R)))>>23)
+	#define CFLAG_ADD_32(S, D, R) ((uint32)(R) < (uint32)(D) ? CFLAG_SET : CFLAG_CLEAR)
+	#define CFLAG_SUB_32(S, D, R) ((uint32)(D) < (uint32)(S) ? CFLAG_SET : CFLAG_CLEAR)
+	#define CFLAG_ADDX_32(S, D, R) (((S & D) | (~R & (S | D)))>>23)
+	#define CFLAG_SUBX_32(S, D, R) (((S & R) | (~D & (S | R)))>>23)
 #endif /* M68K_INT_GT_32_BIT */
 
 #define VFLAG_ADD_8(S, D, R) ((S^R) & (D^R))
@@ -818,6 +822,15 @@ extern jmp_buf m68ki_aerr_trap;
 #define NFLAG_16(A) ((A)>>8)
 #define NFLAG_32(A) ((A)>>24)
 #define NFLAG_64(A) ((A)>>56)
+
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+/* Set N and clear both V and C in one 32-bit store to nvc_flags */
+#define M68K_SET_NVC_N00(n) (m68ki_cpu.nvc_flags = (uint8)(n))
+#define M68K_SET_NVC_000()  (m68ki_cpu.nvc_flags = 0)
+#else
+#define M68K_SET_NVC_N00(n) do { FLAG_N = (n); FLAG_V = VFLAG_CLEAR; FLAG_C = CFLAG_CLEAR; } while (0)
+#define M68K_SET_NVC_000()  do { FLAG_N = NFLAG_CLEAR; FLAG_V = VFLAG_CLEAR; FLAG_C = CFLAG_CLEAR; } while (0)
+#endif
 
 #define ZFLAG_8(A) MASK_OUT_ABOVE_8(A)
 #define ZFLAG_16(A) MASK_OUT_ABOVE_16(A)
@@ -967,20 +980,40 @@ typedef union
 
 typedef struct
 {
-	/* Most-used items at the front */
-	uint ir;           /* Instruction Register */
-	uint ppc;	   /* Previous program counter */
-	uint pc;           /* Program Counter */
+	/* Most-used items at the front (offset 0..124 fits Thumb 16-bit ldr/str).
+	 * dar[16] at offset 0 lets REG_D[x] index [r4, x, lsl #2] in one insn;
+	 * n_flag/v_flag/c_flag packed in one aligned word lets GCC merge N+V=0+C=0
+	 * stores into a single 32-bit str. */
+	uint dar[16];      /* Data and Address Registers (0..63) */
+	uint not_z_flag;   /* Zero, inverted for speedups (64) */
+	union {
+		uint32 nvc_flags;  /* Packed N(byte 0), V(byte 1), C(halfword 2..3) */
+		struct {
+			uint8 n_flag;      /* Negative, bit 7 (68) */
+			uint8 v_flag;      /* Overflow, bit 7 (69) */
+			uint16 c_flag;     /* Carry, bit 8 (70) */
+		};
+	};
+	uint16 x_flag;     /* Extend, bit 8 (72) */
+	uint8 s_flag;      /* Supervisor (74) */
+	uint8 m_flag;      /* Master/Interrupt state (75) */
+	uint ir;           /* Instruction Register (76) */
+	uint ppc;          /* Previous program counter (80) */
+	uint pc;           /* Program Counter (84) */
+	uint vbr;          /* Vector Base Register (m68010+) (88) */
+	uint int_mask;     /* I0-I2 (92) */
+	uint int_level;    /* State of interrupt pins IPL0-IPL2 (96) */
+	uint stopped;      /* Stopped state (100) */
+	uint t1_flag;      /* Trace 1 (104) */
+	uint t0_flag;      /* Trace 0 (108) */
 #ifndef M68K_FIXED_CPU_TYPE
 	uint cpu_type;     /* CPU Type: 68000, 68008, 68010, 68EC020, 68020, 68EC030, 68030, 68EC040, or 68040 */
 #endif
-	uint dar[16];      /* Data and Address Registers */
 #ifdef M68K_BUS_ERR_ENABLE
 	uint dar_save[16];  /* Saved Data and Address Registers (pushed onto the
 						   stack when a bus error occurs)*/
 #endif
 	uint sp[7];        /* User, Interrupt, and Master Stack Pointers */
-	uint vbr;          /* Vector Base Register (m68010+) */
 	uint sfc;          /* Source Function Code Register (m68010+) */
 	uint dfc;          /* Destination Function Code Register (m68010+) */
 	uint cacr;         /* Cache Control Register (m68020, unemulated) */
@@ -989,18 +1022,6 @@ typedef struct
 	uint fpiar;        /* FPU Instruction Address Register (m68040) */
 	uint fpsr;         /* FPU Status Register (m68040) */
 	uint fpcr;         /* FPU Control Register (m68040) */
-	uint t1_flag;      /* Trace 1 */
-	uint t0_flag;      /* Trace 0 */
-	uint s_flag;       /* Supervisor */
-	uint m_flag;       /* Master/Interrupt state */
-	uint x_flag;       /* Extend */
-	uint n_flag;       /* Negative */
-	uint not_z_flag;   /* Zero, inverted for speedups */
-	uint v_flag;       /* Overflow */
-	uint c_flag;       /* Carry */
-	uint int_mask;     /* I0-I2 */
-	uint int_level;    /* State of interrupt pins IPL0-IPL2 -- ASG: changed from ints_pending */
-	uint stopped;      /* Stopped state */
 	uint pref_addr;    /* Last prefetch address */
 	uint pref_data;    /* Data in the prefetch queue */
 	uint address_mask; /* Available address pins */
@@ -1056,23 +1077,33 @@ extern sint           m68ki_remaining_cycles;
 
 #if MAC030_GREG_TU
 /* mac030: in the files that run instructions (the handlers and the run
- * loop, m68kexec.c), the CPU pointer, PC, IR and the cycle count live in
- * callee-saved registers instead of memory.  Everything else (m68kcpu.c's
- * API, musashi_regs.c, Basilisk) uses the struct, so the registers are
- * written back before any call out that may read or change CPU state and
- * reloaded after (m68kexec.c's wrappers), and m68k_execute enters the loop
- * through a trampoline that saves the caller's values of these registers. */
+ * loop, m68kexec.c), the CPU pointer, PC, IR, cycle count and cached
+ * PC-to-host offset live in callee-saved registers instead of memory.
+ * Everything else (m68kcpu.c's API, musashi_regs.c, Basilisk) uses the
+ * struct, so the registers are written back before any call out that may
+ * read or change CPU state and reloaded after (m68kexec.c's wrappers), and
+ * m68k_execute enters the loop through a trampoline that saves r4-r6,r8,r9. */
+#include <stdint.h>
 extern m68ki_cpu_core m68ki_cpu_mem __asm__("m68ki_cpu");
 extern sint           m68ki_cycles_mem __asm__("m68ki_remaining_cycles");
-register m68ki_cpu_core *greg_cpu __asm__("r4");
-register unsigned int    greg_pc  __asm__("r5");
-register unsigned int    greg_ir  __asm__("r6");
-register sint            greg_cyc __asm__("r8");	/* r7 is Thumb's frame pointer */
+register m68ki_cpu_core *greg_cpu    __asm__("r4");
+register unsigned int    greg_pc     __asm__("r5");
+register unsigned int    greg_ir     __asm__("r6");
+register sint            greg_cyc    __asm__("r8");	/* r7 is Thumb's frame pointer */
+register uintptr_t       greg_pcbase __asm__("r9");	/* host_base - mac_base for current PC region */
+static inline uintptr_t mac030_calc_pcbase(unsigned int pc)
+{
+	return pc < MAC030_RAM_SZ ? (uintptr_t)MAC030_RAM_PTR
+				  : (uintptr_t)MAC030_ROM_PTR - MAC030_RAM_SZ;
+}
 #define m68ki_cpu              (*greg_cpu)
 #define m68ki_remaining_cycles greg_cyc
 #define MAC030_GREG_SPILL() (m68ki_cpu_mem.pc = greg_pc, m68ki_cpu_mem.ir = greg_ir, m68ki_cycles_mem = greg_cyc)
 #define MAC030_GREG_LOAD()  (greg_cpu = &m68ki_cpu_mem, greg_pc = m68ki_cpu_mem.pc, \
-			     greg_ir = m68ki_cpu_mem.ir, greg_cyc = m68ki_cycles_mem)
+			     greg_ir = m68ki_cpu_mem.ir, greg_cyc = m68ki_cycles_mem, \
+			     greg_pcbase = mac030_calc_pcbase(greg_pc))
+#undef m68ki_pc_changed
+#define m68ki_pc_changed(A) (greg_pcbase = mac030_calc_pcbase(A))
 #endif
 extern uint           m68ki_tracing;
 extern const uint8    m68ki_shift_8_table[];
@@ -1134,6 +1165,10 @@ static inline uint m68ki_read_imm_16(void)
 	CPU_PREF_DATA = m68k_read_immediate_16(ADDRESS_68K(CPU_PREF_ADDR));
 	return result;
 }
+#elif MAC030_GREG_TU
+	uint pc = REG_PC;
+	REG_PC = pc + 2;
+	return mac030_be16((const unsigned char *)(greg_pcbase + pc));
 #else
 	REG_PC += 2;
 	return m68k_read_immediate_16(ADDRESS_68K(REG_PC-2));
@@ -1144,8 +1179,14 @@ static inline uint m68ki_read_imm_16(void)
 static inline uint m68ki_read_opcode_16(void)
 {
 	/* FIXME: fc, check addr err, check PMMU, etc. */
+#if MAC030_GREG_TU
+	uint pc = REG_PC;
+	REG_PC = pc + 2;
+	return mac030_be16((const unsigned char *)(greg_pcbase + pc));
+#else
 	REG_PC += 2;
 	return m68k_read_instr_16(ADDRESS_68K(REG_PC-2));
+#endif
 }
 
 static inline uint m68ki_read_imm_8(void)
@@ -1185,6 +1226,10 @@ static inline uint m68ki_read_imm_32(void)
 	CPU_PREF_DATA = m68k_read_immediate_16(ADDRESS_68K(CPU_PREF_ADDR));
 
 	return temp_val;
+#elif MAC030_GREG_TU
+	uint pc = REG_PC;
+	REG_PC = pc + 4;
+	return mac030_be32((const unsigned char *)(greg_pcbase + pc));
 #else
 	m68ki_set_fc(FLAG_S | FUNCTION_CODE_USER_PROGRAM); /* auto-disable (see m68kcpu.h) */
 	m68ki_check_address_error(REG_PC, MODE_READ, FLAG_S | FUNCTION_CODE_USER_PROGRAM); /* auto-disable (see m68kcpu.h) */
@@ -1526,13 +1571,21 @@ static inline void m68ki_push_32(uint value)
 static inline uint m68ki_pull_16(void)
 {
 	REG_SP = MASK_OUT_ABOVE_32(REG_SP + 2);
+#if MAC030 && !M68K_EMULATE_PMMU && !M68K_EMULATE_FC && !M68K_EMULATE_ADDRESS_ERROR
+	return mac030_rd16_ram(ADDRESS_68K(REG_SP-2));
+#else
 	return m68ki_read_16(REG_SP-2);
+#endif
 }
 
 static inline uint m68ki_pull_32(void)
 {
 	REG_SP = MASK_OUT_ABOVE_32(REG_SP + 4);
+#if MAC030 && !M68K_EMULATE_PMMU && !M68K_EMULATE_FC && !M68K_EMULATE_ADDRESS_ERROR
+	return mac030_rd32_ram(ADDRESS_68K(REG_SP-4));
+#else
 	return m68ki_read_32(REG_SP-4);
+#endif
 }
 
 
@@ -1722,6 +1775,18 @@ static inline void m68ki_stack_frame_0000(uint pc, uint sr, uint vector)
 		m68ki_stack_frame_3word(pc, sr);
 		return;
 	}
+#if MAC030 && !M68K_EMULATE_PMMU && !M68K_EMULATE_FC && !M68K_EMULATE_ADDRESS_ERROR
+	uint sp = REG_SP - 8;
+	if (__builtin_expect(sp <= MAC030_RAM_SZ - 8, 1))
+	{
+		unsigned char *p = MAC030_RAM_PTR + sp;
+		REG_SP = sp;
+		mac030_st16(p, sr);
+		mac030_st32(p + 2, pc);
+		mac030_st16(p + 6, vector<<2);
+		return;
+	}
+#endif
 	m68ki_push_16(vector<<2);
 	m68ki_push_32(pc);
 	m68ki_push_16(sr);
@@ -2063,12 +2128,123 @@ extern int cpu_log_enabled;
 extern int M68K_ALINE_CALLBACK(int opcode);
 #endif
 
+#if MAC030 && !M68K_EMULATE_PMMU && !M68K_EMULATE_FC && !M68K_EMULATE_ADDRESS_ERROR && !M68K_EMULATE_TRACE
+extern int mac030_atrap_ok;
+
+/* Native fast path for the Mac IIsi ROM's A-line trap dispatcher (+0x99b0),
+ * plus native _BlockMove/_BlockMoveData (OS trap 0x2E).  Checks vector 0x28
+ * on every trap so early boot or patched dispatchers (e.g. MacsBug) fall
+ * back to the normal 68k exception path. */
+static inline int mac030_dispatch_atrap(uint op)
+{
+	if (__builtin_expect(!mac030_atrap_ok || !FLAG_S || REG_VBR != 0, 0))
+		return 0;
+	const uint rom_disp = MAC030_RAM_SZ + 0x99b0u;
+	if (__builtin_expect(mac030_be32(MAC030_RAM_PTR + 0x28u) != rom_disp, 0))
+		return 0;
+
+	if (op & 0x0800u) {
+		/* Toolbox trap (0xA800..0xAFFF): table at 0x0E00, 1024 entries */
+		uint target = mac030_be32(MAC030_RAM_PTR + 0x0e00u + ((op & 0x03ffu) << 2));
+		if (!(op & 0x0400u)) {
+			/* No auto-pop: push return PC (PPC + 2 == REG_PC) */
+			uint sp = REG_SP - 4u;
+			if (__builtin_expect(sp > MAC030_RAM_SZ - 4u, 0))
+				return 0;
+			REG_SP = sp;
+			mac030_st32(MAC030_RAM_PTR + sp, REG_PC);
+		}
+		/* Match ROM dispatcher's final move.l (A7)+, D2 flags */
+		uint d2 = REG_D[2];
+		FLAG_Z = d2;
+		M68K_SET_NVC_N00(NFLAG_32(d2));
+		m68ki_jump(target);
+		return 1;
+	}
+
+	/* OS trap (0xA000..0xA7FF): table at 0x0400, 256 entries */
+	uint target = mac030_be32(MAC030_RAM_PTR + 0x0400u + ((op & 0x00ffu) << 2));
+	if (__builtin_expect((op & 0xf9ffu) == 0xa02eu && target != 0, 0)) {
+		/* _BlockMove / _BlockMoveData / Uncached: native copy when
+		 * jCacheFlush ($6f4) is unpatched in ROM (or bit 9 = Data). */
+		if ((op & 0x0200u) ||
+		    (mac030_be32(MAC030_RAM_PTR + 0x06f4u) - MAC030_RAM_SZ < MAC030_ROM_SZ)) {
+			if (mac030_blockmove(REG_A[0], REG_A[1], (sint32)REG_D[0])) {
+				REG_D[0] = 0;
+				FLAG_Z = ZFLAG_SET;
+				M68K_SET_NVC_000();
+				return 1;
+			}
+		}
+	}
+
+	uint next_pc = REG_PC;
+	if (!(op & 0x0100u)) {
+		/* Save A0, A1, D1, D2, A2; return through ROM epilogue at +0x9a0a */
+		uint sp = REG_SP - 32u;
+		if (__builtin_expect(sp > MAC030_RAM_SZ - 32u, 0))
+			return 0;
+		unsigned char *p = MAC030_RAM_PTR + sp;
+		REG_SP = sp;
+		mac030_st32(p + 0,  MAC030_RAM_SZ + 0x9a0au);
+		mac030_st32(p + 4,  REG_A[0]);
+		mac030_st32(p + 8,  REG_A[1]);
+		mac030_st32(p + 12, REG_D[1]);
+		mac030_st32(p + 16, REG_D[2]);
+		mac030_st32(p + 20, REG_A[2]);
+		mac030_st32(p + 24, 0);
+		mac030_st32(p + 28, next_pc);
+		REG_D[1] = (REG_D[1] & 0xffff0000u) | op;
+		REG_D[2] = (REG_D[2] & 0xffff0000u) | (op & 0x00ffu);
+		REG_A[2] = next_pc;
+		uint a0 = REG_A[0];
+		FLAG_Z = a0;
+		M68K_SET_NVC_N00(NFLAG_32(a0));
+		m68ki_jump(target);
+		return 1;
+	} else {
+		/* Don't save A0; return through ROM epilogue at +0x9a26 */
+		uint sp = REG_SP - 28u;
+		if (__builtin_expect(sp > MAC030_RAM_SZ - 28u, 0))
+			return 0;
+		unsigned char *p = MAC030_RAM_PTR + sp;
+		REG_SP = sp;
+		mac030_st32(p + 0,  MAC030_RAM_SZ + 0x9a26u);
+		mac030_st32(p + 4,  REG_A[1]);
+		mac030_st32(p + 8,  REG_D[1]);
+		mac030_st32(p + 12, REG_D[2]);
+		mac030_st32(p + 16, REG_A[2]);
+		mac030_st32(p + 20, 0);
+		mac030_st32(p + 24, next_pc);
+		REG_D[1] = (REG_D[1] & 0xffff0000u) | op;
+		REG_D[2] = (REG_D[2] & 0xffff0000u) | 0x0100u | (op & 0x00ffu);
+		REG_A[2] = next_pc;
+		uint d2b = op & 0x00ffu;
+		FLAG_Z = d2b;
+		M68K_SET_NVC_N00(NFLAG_8(d2b));
+		m68ki_jump(target);
+		return 1;
+	}
+}
+#endif
+
 static inline void m68ki_exception_1010(void)
 {
 	uint sr;
 #if M68K_ALINE_HAS_CALLBACK
-	/* pico-mac: let the host take an A-line trap (return nonzero if handled) */
+	/* pico-mac: let the host take an A-line trap (return nonzero if handled).
+	 * Only _EgretDispatch (0xa092) is taken, so check inline before spilling
+	 * registers into mac030_greg_aline. */
+#if MAC030
+	if (__builtin_expect(REG_IR == 0xa092, 0) && M68K_ALINE_CALLBACK(REG_IR))
+		return;
+#else
 	if (M68K_ALINE_CALLBACK(REG_IR))
+		return;
+#endif
+#endif
+#if MAC030 && !M68K_EMULATE_PMMU && !M68K_EMULATE_FC && !M68K_EMULATE_ADDRESS_ERROR && !M68K_EMULATE_TRACE
+	if (__builtin_expect(mac030_dispatch_atrap(REG_IR), 1))
 		return;
 #endif
 #if M68K_LOG_1010_1111 == OPT_ON

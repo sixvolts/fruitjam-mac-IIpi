@@ -4,6 +4,7 @@
  * that may read or change the CPU state go through the wrappers below, which
  * write the registers back to m68ki_cpu first and reload them after. */
 #define MAC030_GREG_FILE 1
+#include <stddef.h>
 #include "Musashi/m68kcpu.h"
 
 #if MAC030_GREG_BUILD
@@ -16,6 +17,29 @@ extern void m68881_mmu_ops_mem(void);
 void M68K_FAST_FUNC(m68ki_run_greg)(void)
 {
 	MAC030_GREG_LOAD();
+#if !M68K_EMULATE_TRACE && !M68K_EMULATE_FC && !M68K_INSTRUCTION_HOOK && !M68K_CYCLE_COUNTING && defined(__thumb2__) && defined(M68K_DISPATCH)
+	_Static_assert(offsetof(m68ki_cpu_core, ppc) <= 124 && (offsetof(m68ki_cpu_core, ppc) & 3) == 0,
+		       "m68ki_cpu_core.ppc must fit 16-bit Thumb str offset");
+	/* Tight 11-instruction Thumb-2 loop: avoids GCC's extra mov r3, r5 and
+	 * 3-insn r8 decrement (sub+cmp+mov) around global register variables. */
+	m68k_handler_t *const *map = mac030_optable.map;
+	__asm__ volatile(
+		"1:\n\t"
+		"str    r5, [r4, #%c[ppc]]\n\t"
+		"ldrh.w r6, [r5, r9]\n\t"
+		"adds   r5, #2\n\t"
+		"rev16  r6, r6\n\t"
+		"lsrs   r3, r6, #5\n\t"
+		"ldr.w  r3, [%[map], r3, lsl #2]\n\t"
+		"and.w  r2, r6, #31\n\t"
+		"ldr.w  r3, [r3, r2, lsl #2]\n\t"
+		"blx    r3\n\t"
+		"subs.w r8, r8, #8\n\t"
+		"bgt.n  1b\n\t"
+		: "+r"(greg_pc), "+r"(greg_ir), "+r"(greg_cyc), "+r"(greg_pcbase)
+		: "r"(greg_cpu), [map] "r"(map), [ppc] "i"(offsetof(m68ki_cpu_core, ppc))
+		: "r0", "r1", "r2", "r3", "r12", "lr", "cc", "memory");
+#else
 	do {
 		m68ki_trace_t1();
 		m68ki_use_data_space();
@@ -30,6 +54,7 @@ void M68K_FAST_FUNC(m68ki_run_greg)(void)
 		m68ki_remaining_cycles -= CYC_INSTRUCTION(REG_IR);
 		m68ki_exception_if_trace();
 	} while (GET_CYCLES() > 0);
+#endif
 	MAC030_GREG_SPILL();
 }
 

@@ -598,8 +598,13 @@ int16 PrimeTime(uint32 tm, int32 time)
  * RmvTime or TimerInterrupt sets the next one. */
 bool MAC030_FAST(TimerPollDue)(tm_time_t now)
 {	/* mac030: SRAM on the board */
+#if MAC030
+	if (wakeup_time > now)
+		return false;
+#else
 	if (timer_cmp_time(wakeup_time, now) > 0)
 		return false;
+#endif
 	wakeup_time = wakeup_time_max;
 	return true;
 }
