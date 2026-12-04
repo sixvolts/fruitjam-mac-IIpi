@@ -88,7 +88,7 @@ $(B)/mac030-host: ../../tools/mac030-host/main.cpp $(B)/libbasilisk.a $(BOARD_OB
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -o $@ ../../tools/mac030-host/main.cpp $(BOARD_OBJS) $(B)/libbasilisk.a
 
 # Host unit tests: each prints "<name>: ok" and exits 0
-TESTS := memmap_test clock_test timer_poll_test optable_test sys_test sys_short_test xpram_test rom030_test adb_keymap_test kbd_queue_test video_test accessor_test scan_test dott_blit_test dott_masked_test dott_mix_test sound_ring_test disks_test msgscreen_test chime_test
+TESTS := memmap_test clock_test timer_poll_test optable_test atrap_test cpu_flags_test cpu_ops_test glue_mem_test sys_test sys_short_test xpram_test rom030_test adb_keymap_test kbd_queue_test video_test accessor_test scan_test dott_blit_test dott_masked_test dott_mix_test sound_ring_test disks_test msgscreen_test chime_test
 TCFLAGS := -O1 -g -Wall -Wextra -Werror -std=gnu11 -I. -Itests
 # Tests that link Basilisk sources build them like the library (warnings off for Basilisk)
 TXXFLAGS := $(CPPFLAGS) $(CXXFLAGS) -Itests
@@ -96,6 +96,14 @@ TXXFLAGS := $(CPPFLAGS) $(CXXFLAGS) -Itests
 OPT_OBJS := $(B)/m68kcpu.o $(B)/m68kops.o $(B)/m68kdasm.o $(B)/softfloat.o $(B)/memmap.o
 $(B)/optable_test: tests/optable_test.c optable.c optable.h $(OPT_OBJS)
 	$(CC) $(TCFLAGS) $(CPPFLAGS) -Wno-unused-parameter -o $@ tests/optable_test.c optable.c $(OPT_OBJS)
+$(B)/atrap_test: tests/atrap_test.c $(OPT_OBJS)
+	$(CC) $(TCFLAGS) $(CPPFLAGS) -Wno-unused-parameter -o $@ tests/atrap_test.c $(OPT_OBJS)
+$(B)/cpu_flags_test: tests/cpu_flags_test.c $(OPT_OBJS)
+	$(CC) $(TCFLAGS) $(CPPFLAGS) -Wno-unused-parameter -o $@ tests/cpu_flags_test.c $(OPT_OBJS)
+$(B)/cpu_ops_test: tests/cpu_ops_test.c $(OPT_OBJS)
+	$(CC) $(TCFLAGS) $(CPPFLAGS) -Wno-unused-parameter -o $@ tests/cpu_ops_test.c $(OPT_OBJS)
+$(B)/glue_mem_test: tests/glue_mem_test.cpp $(B)/libbasilisk.a $(BOARD_OBJS)
+	$(CXX) $(TXXFLAGS) -o $@ tests/glue_mem_test.cpp $(BOARD_OBJS) $(B)/libbasilisk.a
 
 $(B)/sys_test: tests/sys_test.cpp sys_board.cpp files_stdio.c files.h | $(B)
 	$(CC) $(TCFLAGS) -c -o $(B)/files_stdio_t.o files_stdio.c
