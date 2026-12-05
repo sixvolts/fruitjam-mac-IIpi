@@ -231,7 +231,8 @@ void video030_init(void)
 	 * loses sync */
 	irq_set_priority(DMA_IRQ_2, PICO_HIGHEST_IRQ_PRIORITY);
 	irq_set_enabled(DMA_IRQ_2, true);
-	bus_ctrl_hw->priority = BUSCTRL_BUS_PRIORITY_DMA_W_BITS | BUSCTRL_BUS_PRIORITY_DMA_R_BITS;
+	bus_ctrl_hw->priority = BUSCTRL_BUS_PRIORITY_DMA_W_BITS | BUSCTRL_BUS_PRIORITY_DMA_R_BITS |
+				BUSCTRL_BUS_PRIORITY_PROC0_BITS;
 
 	dma_hw->ch[command_ch].al3_read_addr_trig = (uintptr_t)commands;
 }

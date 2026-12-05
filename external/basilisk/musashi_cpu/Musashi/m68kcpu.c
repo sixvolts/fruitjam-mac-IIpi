@@ -86,6 +86,44 @@ void (**instruction_jump_table)(void) = (void (**)(void))m68ki_static_instructio
 int  m68k_fpu_present = 1;
 #if MAC030
 int  mac030_atrap_ok = 0;	/* set in Init680x0 when the IIsi ROM dispatcher matches */
+int  mac030_rom_blit_ok = 0;	/* set in Init680x0 when the IIsi ROM BitBlt srcCopy loop matches */
+int  mac030_rom_blit_unaligned_ok = 0;	/* set when the IIsi ROM unaligned srcCopy loop matches */
+
+#if MAC030
+/* SRAM 32-bit copy (non-overlapping, n_bytes multiple of 4) so CopyBits
+ * stays in SRAM instead of jumping to Flash memcpy. */
+void MAC030_FAST(mac030_copy32_sram)(unsigned char *dst, const unsigned char *src, uint32 n_bytes)
+{
+	if ((((uintptr_t)dst | (uintptr_t)src) & 3u) == 0) {
+		uint32 *d = (uint32 *)dst;
+		const uint32 *s = (const uint32 *)src;
+		uint32 n = n_bytes >> 2;
+		while (n >= 4u) {
+			uint32 w0 = s[0], w1 = s[1], w2 = s[2], w3 = s[3];
+			d[0] = w0; d[1] = w1; d[2] = w2; d[3] = w3;
+			s += 4; d += 4; n -= 4u;
+		}
+		while (n--)
+			*d++ = *s++;
+	} else {
+		uint32 n = n_bytes >> 2;
+		while (n >= 4u) {
+			uint32 w0, w1, w2, w3;
+			memcpy(&w0, src, 4); memcpy(&w1, src + 4, 4);
+			memcpy(&w2, src + 8, 4); memcpy(&w3, src + 12, 4);
+			memcpy(dst, &w0, 4); memcpy(dst + 4, &w1, 4);
+			memcpy(dst + 8, &w2, 4); memcpy(dst + 12, &w3, 4);
+			src += 16; dst += 16; n -= 4u;
+		}
+		while (n--) {
+			uint32 w;
+			memcpy(&w, src, 4);
+			memcpy(dst, &w, 4);
+			src += 4; dst += 4;
+		}
+	}
+}
+#endif
 #endif
 int  m68ki_initial_cycles;
 int  m68ki_remaining_cycles = 0;                     /* Number of clocks remaining */
@@ -1011,7 +1049,7 @@ static void __attribute__((naked, noinline, section(".time_critical.m68ki_run_tr
 
 /* Execute some instructions until we use up num_cycles clock cycles */
 /* ASG: removed per-instruction interrupt checks */
-int M68K_FAST_FUNC(m68k_execute)(int num_cycles)
+int m68k_execute(int num_cycles)
 {
 	/* eat up any reset cycles */
 	if (RESET_CYCLES) {

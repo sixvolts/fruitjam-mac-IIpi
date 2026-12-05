@@ -259,14 +259,14 @@ static void MAC030_FAST(watch_check)(uint32 addr, uint32 len)
  * so the FB fast path compiles as a small leaf function in SRAM. */
 #define FB_READ(len, load) { \
 	uint32 off = addr - MEMMAP_FB_MAC; \
-	if (__builtin_expect(off <= MEMMAP_FB_SIZE - (len), 1)) { \
+	if (__builtin_expect(off < MEMMAP_FB_SIZE && off + (len) <= MEMMAP_FB_SIZE, 1)) { \
 		const uint8 *f = memmap.fb + off; \
 		return load; \
 	} \
 }
 #define FB_WRITE(len, store) { \
 	uint32 off = addr - MEMMAP_FB_MAC; \
-	if (__builtin_expect(off <= MEMMAP_FB_SIZE - (len), 1)) { \
+	if (__builtin_expect(off < MEMMAP_FB_SIZE && off + (len) <= MEMMAP_FB_SIZE, 1)) { \
 		uint8 *f = memmap.fb + off; \
 		store; \
 		return; \
@@ -495,6 +495,14 @@ extern "C" int basilisk_illg(int opcode)
 			m68k_set_reg(M68K_REG_PC, ret);
 			return 1;
 		}
+	} else if ((unsigned)(opcode - M68K_EMUL_OP_WC2_BLIT) < (unsigned)M68K_EMUL_OP_WC2_COUNT) {
+		if (Wc2BlitOp(&r, opcode - M68K_EMUL_OP_WC2_BLIT)) {	// done: rts
+			uint32 ret = ReadMacInt32(r.a[7]);
+			r.a[7] += 4;
+			set_regs(&r);
+			m68k_set_reg(M68K_REG_PC, ret);
+			return 1;
+		}
 	} else
 		EmulOp(opcode, &r);
 	set_regs(&r);
@@ -550,9 +558,23 @@ bool Init680x0(void)
 	m68k_fpu_present = PrefsFindBool("fpu") ? 1 : 0;
 #if MAC030
 	extern int mac030_atrap_ok;
+	extern int mac030_rom_blit_ok;
+	extern int mac030_rom_blit_unaligned_ok;
 	static const uint8 iisi_disp_sig[8] = {0x2f, 0x0a, 0x2f, 0x02, 0x24, 0x6f, 0x00, 0x0a};
 	mac030_atrap_ok = (RAMSize >= 0x2000 && ROMSize >= 0x9a34 &&
 			   memcmp(ROMBaseHost + 0x99b0, iisi_disp_sig, sizeof iisi_disp_sig) == 0);
+	uint32 blit_h = 0x811c9dc5u;
+	if (ROMSize >= 0x2ce0cu) {
+		for (uint32 i = 0; i < 60u; i++)
+			blit_h = (blit_h ^ ROMBaseHost[0x2cdd0u + i]) * 0x01000193u;
+	}
+	mac030_rom_blit_ok = (ROMSize >= 0x2ce0cu && blit_h == 0x14c156eau);
+	uint32 ublit_h = 0x811c9dc5u;
+	if (ROMSize >= 0x2ce30u) {
+		for (uint32 i = 0; i < 32u; i++)
+			ublit_h = (ublit_h ^ ROMBaseHost[0x2ce10u + i]) * 0x01000193u;
+	}
+	mac030_rom_blit_unaligned_ok = (ROMSize >= 0x2ce30u && ublit_h == 0xa3c39ad8u);
 #endif
 	fprintf(stderr, "musashi: 68030, FPU %s, RAM %u KB, ROM at %08x\n",
 		m68k_fpu_present ? "on" : "off", RAMSize / 1024, ROMBaseMac);
@@ -625,7 +647,7 @@ static uint64_t now_ns(void)
 }
 #endif
 
-void MAC030_FAST(Start680x0)(void)
+void Start680x0(void)
 {
 	const char *cap_env = getenv("BII_MIPS_CAP");
 	const char *cap_file = getenv("BII_MIPS_CAP_FILE");

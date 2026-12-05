@@ -7,11 +7,16 @@
 extern "C" {
 #endif
 
-#define MAC030_MAX_DISKS 4	/* each open image holds about 1KB of SRAM */
+#define MAC030_MAX_DISKS  4	/* each open image holds about 1KB of SRAM */
+#define MAC030_MAX_CDROMS 2	/* .iso / .toast images mounted via .AppleCD */
 
 /* Whether a file name is a disk image: a name ending in .img, ignoring
  * case, that doesn't start with "." (macOS leaves ._ files on FAT cards) */
 int mac030_is_disk(const char *name);
+
+/* Whether a file name is a CD-ROM image (.iso or .toast, ignoring case,
+ * not starting with ".") */
+int mac030_is_cdrom(const char *name);
 
 /* From the n file names in names, the disks to mount, in order, into out
  * (at most max; pointers into names).  first (or hd.img if first is NULL
@@ -19,6 +24,10 @@ int mac030_is_disk(const char *name);
  * Returns how many. */
 int mac030_disk_pick(const char *const *names, int n, const char *first,
 		     const char **out, int max);
+
+/* From the n file names in names, the CD-ROM images to mount via .AppleCD,
+ * sorted by name ignoring case (at most max).  Returns how many. */
+int mac030_cdrom_pick(const char *const *names, int n, const char **out, int max);
 
 /* The startup disk named in startup.txt's text (len bytes): its first
  * non-blank line, trimmed, without a UTF-8 BOM or a "mac030/" in front.

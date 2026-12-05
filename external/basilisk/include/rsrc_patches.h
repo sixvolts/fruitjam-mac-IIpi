@@ -26,6 +26,7 @@ struct M68kRegisters;
 // Run by the CPU glue for opcode M68K_EMUL_OP_DOTT_BLIT + index; true when
 // the routine was done natively and the glue should return to its caller
 extern bool DottBlitOp(M68kRegisters *r, int index, uint32 pc);	// pc: the EMUL_OP's address
+extern bool Wc2BlitOp(M68kRegisters *r, int index);
 extern void DottReport(void);
 
 #endif

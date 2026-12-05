@@ -19,7 +19,11 @@
 #endif
 
 #ifndef FLASH_RXDELAY
+#if MAC030_288MHZ
+#define FLASH_RXDELAY 3
+#else
 #define FLASH_RXDELAY 2
+#endif
 #endif
 
 static void __no_inline_not_in_flash_func(set_qmi_timing)() {
@@ -131,7 +135,9 @@ static void __no_inline_not_in_flash_func(clock_init)(int sys_clk_div) {
 #ifdef VREG_VOLTAGE_OVERRIDE
     vreg_set_voltage(VREG_VOLTAGE_OVERRIDE);
 #else
-    if (sys_clk_div != CLK_SYS_132MHZ)
+    if (sys_clk_div == CLK_SYS_288MHZ)
+        vreg_set_voltage(VREG_VOLTAGE_1_25);
+    else if (sys_clk_div != CLK_SYS_132MHZ)
         vreg_set_voltage(VREG_VOLTAGE_1_20);
 #endif
 
@@ -153,16 +159,25 @@ static void __no_inline_not_in_flash_func(clock_init)(int sys_clk_div) {
     clock_stop(clk_peri);
     clock_stop(clk_hstx);
 
-    // Set USB PLL to 528MHz
-    pll_init(pll_usb, PLL_USB_REFDIV, 1584 * MHZ, 3, 1);
+    uint32_t usb_pll_freq;
+    int div;
+    if (sys_clk_div == CLK_SYS_288MHZ) {
+        // Set USB PLL to 576MHz (1152MHz VCO / 2) -> sys 288MHz (/2), peri 144MHz (/4), usb/adc 48MHz (/12)
+        pll_init(pll_usb, PLL_USB_REFDIV, 1152 * MHZ, 2, 1);
+        usb_pll_freq = 576 * MHZ;
+        div = 2;
+    } else {
+        // Set USB PLL to 528MHz
+        pll_init(pll_usb, PLL_USB_REFDIV, 1584 * MHZ, 3, 1);
+        usb_pll_freq = 528 * MHZ;
+        div = sys_clk_div;
+    }
 
-    const uint32_t usb_pll_freq = 528 * MHZ;
-
-    // CLK SYS = PLL USB 528MHz / sys_clk_div = 264MHz, 176MHz, or 132MHz
+    // CLK SYS = PLL USB / div = 288MHz, 264MHz, 176MHz, or 132MHz
     clock_configure(clk_sys,
                     CLOCKS_CLK_SYS_CTRL_SRC_VALUE_CLKSRC_CLK_SYS_AUX,
                     CLOCKS_CLK_SYS_CTRL_AUXSRC_VALUE_CLKSRC_PLL_USB,
-                    usb_pll_freq, usb_pll_freq / sys_clk_div);
+                    usb_pll_freq, usb_pll_freq / div);
 
     // CLK PERI = PLL USB 528MHz / 4 = 132MHz
     clock_configure(clk_peri,

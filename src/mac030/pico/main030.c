@@ -59,20 +59,8 @@ void mac030_xpram_poll(void);
 uint8_t *mac030_video_fb(void);
 
 /* Set by core 1 once the Mac's frame buffer and palette are set up; core 0
- * shows color bars until then */
+ * scans out black until then */
 static volatile bool mac030_video_live;
-
-/* White, yellow, cyan, green, magenta, red, blue, black, 80 pixels each:
- * checks the RGB565 channel order before the Mac draws */
-static void color_bars(void)
-{
-	static const uint16_t bars[8] = {0xFFFF, 0xFFE0, 0x07FF, 0x07E0, 0xF81F, 0xF800, 0x001F, 0x0000};
-	for (uint32_t i = 0; i < MAC030_SCAN_RING; i++) {
-		uint16_t *l = video030_line(i);
-		for (int x = 0; x < MAC030_SCAN_W; x++)
-			l[x] = bars[x / 80];
-	}
-}
 
 static unsigned heap_free_kb(void)
 {
@@ -264,12 +252,17 @@ void __attribute__((naked)) isr_hardfault(void)
 		"b mac030_hardfault\n");
 }
 
-/* Flash-resident peripherals polled at ~1kHz (every 8th 128us video wake),
- * keeping core 0 off the shared XIP cache and QSPI bus on the other 7 wakes */
-static void __attribute__((noinline)) core0_slow_poll(void)
+/* Flash-resident peripherals polled at ~1kHz, split across two 128us video
+ * wakes so core 0 never blocks long enough to let the 16-line HSTX ring run
+ * dry even while core 1 streams large PSRAM->SRAM blits. */
+static void __attribute__((noinline)) core0_poll_usb(void)
 {
 	tuh_task();
 	hid_app_task();
+}
+
+static void __attribute__((noinline)) core0_poll_aux(void)
+{
 #if ENABLE_AUDIO
 	sound030_poll();
 #endif
@@ -284,8 +277,16 @@ static void __not_in_flash_func(core0_service)(void)
 	static uint8_t poll_div;
 	if (mac030_video_live)
 		video030_fill(mac030_video_fb());
-	if ((++poll_div & 7u) == 0)
-		core0_slow_poll();
+	uint8_t slot = ++poll_div & 7u;
+	if (slot == 0) {
+		core0_poll_usb();
+		if (mac030_video_live)
+			video030_fill(mac030_video_fb());
+	} else if (slot == 4) {
+		core0_poll_aux();
+		if (mac030_video_live)
+			video030_fill(mac030_video_fb());
+	}
 }
 
 static bool __not_in_flash_func(wake_cb)(repeating_timer_t *t)
@@ -297,7 +298,11 @@ static bool __not_in_flash_func(wake_cb)(repeating_timer_t *t)
 int main(void)
 {
 	setup_psram();
+#if MAC030_288MHZ
+	overclock(CLK_SYS_288MHZ);
+#else
 	overclock(CLK_SYS_264MHZ);
+#endif
 	stdio_init_all();
 	printf("\nmac030: core 0 up, PSRAM %u KB\n", (unsigned)(_psram_size >> 10));
 
@@ -311,7 +316,6 @@ int main(void)
 
 	/* Video's frame IRQ and DMA channels (0 and 1) belong to core 0 */
 	video030_init();
-	color_bars();
 
 	printf("mac030: core 0 starting USB\n");
 

@@ -295,6 +295,16 @@ void EmulOp(uint16 opcode, M68kRegisters *r)
 				WriteMacInt8(asc_regs + 0x800, 0x0f);	// Set ASC version number
 				WriteMacInt32(0xcc0, asc_regs);			// Set ASCBase
 			}
+#if MAC030 && PICO_ON_DEVICE
+			// mac030: rom_patches's SetupTimeK sets TimeDBRA/TimeVIADB to 10000
+			// for desktop PCs.  On the ~6 MIPS RP2350, System 7.1's System Update
+			// 3.0 _PowerOff delay (1000 * TimeVIADB VIA reads) took ~15s instead
+			// of ~1s.  Use realistic Mac IIsi/IIci millisecond loop counts.
+			WriteMacInt16(0x0d00, 1500);	// TimeDBRA
+			WriteMacInt16(0x0d02, 500);		// TimeSCCDBRA
+			WriteMacInt16(0x0b24, 500);		// TimeSCSIDBRA
+			WriteMacInt16(0x0cea, 500);		// TimeVIADB
+#endif
 			break;
 		}
 

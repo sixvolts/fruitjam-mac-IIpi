@@ -16,11 +16,11 @@ CFLAGS   := -O2 -g -fwrapv -std=gnu11 -w
 CXXFLAGS := -O2 -g -fwrapv -std=gnu++17 -fno-exceptions -fno-rtti -w \
             -include sysdeps.h
 
-BII_SRCS := emul_op rom_patches sony disk video slot_rom adb xpram timer \
+BII_SRCS := emul_op rom_patches sony disk cdrom video slot_rom adb xpram timer \
             macos_util rsrc_patches user_strings main prefs prefs_items audio
 LIB_OBJS := $(BII_SRCS:%=$(B)/bii_%.o) $(B)/basilisk_glue.o \
             $(B)/m68kcpu.o $(B)/m68kdasm.o $(B)/m68kops.o $(B)/softfloat.o \
-            $(B)/musashi_regs.o $(B)/mips_cap.o $(B)/memmap.o $(B)/dott_blit.o $(B)/dott_mix.o
+            $(B)/musashi_regs.o $(B)/mips_cap.o $(B)/memmap.o $(B)/sane.o $(B)/dott_blit.o $(B)/dott_mix.o $(B)/wc2_blit.o
 
 # The portable board layer shared by prep030, mac030-host and the firmware
 # (files_stdio is the host's file layer; the firmware uses pico/files_fatfs.c)
@@ -64,10 +64,14 @@ $(B)/mips_cap.o: $(MU)/mips_cap.c | $(B)
 
 $(B)/memmap.o: memmap.c memmap.h | $(B)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+$(B)/sane.o: sane.c sane.h memmap.h | $(B)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 $(B)/dott_mix.o: dott_mix.c dott_mix.h memmap.h | $(B)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 $(B)/dott_blit.o: dott_blit.c dott_blit.h memmap.h | $(B)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+$(B)/wc2_blit.o: wc2_blit.c wc2_blit.h memmap.h | $(B)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 $(B)/libbasilisk.a: $(LIB_OBJS)
@@ -88,16 +92,18 @@ $(B)/mac030-host: ../../tools/mac030-host/main.cpp $(B)/libbasilisk.a $(BOARD_OB
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -o $@ ../../tools/mac030-host/main.cpp $(BOARD_OBJS) $(B)/libbasilisk.a
 
 # Host unit tests: each prints "<name>: ok" and exits 0
-TESTS := memmap_test clock_test timer_poll_test optable_test atrap_test cpu_flags_test cpu_ops_test glue_mem_test sys_test sys_short_test xpram_test rom030_test adb_keymap_test kbd_queue_test video_test accessor_test scan_test dott_blit_test dott_masked_test dott_mix_test sound_ring_test disks_test msgscreen_test chime_test
+TESTS := memmap_test clock_test timer_poll_test optable_test atrap_test sane_test cpu_flags_test cpu_ops_test glue_mem_test sys_test sys_short_test xpram_test rom030_test adb_keymap_test kbd_queue_test video_test accessor_test scan_test dott_blit_test dott_masked_test dott_mix_test wc2_blit_test sound_ring_test disks_test msgscreen_test chime_test
 TCFLAGS := -O1 -g -Wall -Wextra -Werror -std=gnu11 -I. -Itests
 # Tests that link Basilisk sources build them like the library (warnings off for Basilisk)
 TXXFLAGS := $(CPPFLAGS) $(CXXFLAGS) -Itests
 
-OPT_OBJS := $(B)/m68kcpu.o $(B)/m68kops.o $(B)/m68kdasm.o $(B)/softfloat.o $(B)/memmap.o
+OPT_OBJS := $(B)/m68kcpu.o $(B)/m68kops.o $(B)/m68kdasm.o $(B)/softfloat.o $(B)/memmap.o $(B)/sane.o
 $(B)/optable_test: tests/optable_test.c optable.c optable.h $(OPT_OBJS)
 	$(CC) $(TCFLAGS) $(CPPFLAGS) -Wno-unused-parameter -o $@ tests/optable_test.c optable.c $(OPT_OBJS)
 $(B)/atrap_test: tests/atrap_test.c $(OPT_OBJS)
 	$(CC) $(TCFLAGS) $(CPPFLAGS) -Wno-unused-parameter -o $@ tests/atrap_test.c $(OPT_OBJS)
+$(B)/sane_test: tests/sane_test.c $(OPT_OBJS)
+	$(CC) $(TCFLAGS) $(CPPFLAGS) -Wno-unused-parameter -o $@ tests/sane_test.c $(OPT_OBJS)
 $(B)/cpu_flags_test: tests/cpu_flags_test.c $(OPT_OBJS)
 	$(CC) $(TCFLAGS) $(CPPFLAGS) -Wno-unused-parameter -o $@ tests/cpu_flags_test.c $(OPT_OBJS)
 $(B)/cpu_ops_test: tests/cpu_ops_test.c $(OPT_OBJS)
@@ -142,6 +148,9 @@ $(B)/dott_masked_test: tests/dott_masked_test.c dott_blit.c dott_blit.h memmap.c
 
 $(B)/dott_mix_test: tests/dott_mix_test.c dott_mix.c dott_mix.h memmap.c memmap.h | $(B)
 	$(CC) $(TCFLAGS) -include config.h -o $@ tests/dott_mix_test.c dott_mix.c memmap.c
+
+$(B)/wc2_blit_test: tests/wc2_blit_test.c wc2_blit.c wc2_blit.h memmap.c memmap.h | $(B)
+	$(CC) $(TCFLAGS) -include config.h -o $@ tests/wc2_blit_test.c wc2_blit.c memmap.c
 
 $(B)/sound_ring_test: tests/sound_ring_test.c sound_ring.c sound_ring.h | $(B)
 	$(CC) $(TCFLAGS) -o $@ tests/sound_ring_test.c sound_ring.c

@@ -27,7 +27,7 @@ prefs_desc platform_prefs_items[] = {
 static void collect(const char *name, void *ctx)
 {
 	vector<string> *names = (vector<string> *)ctx;
-	if (mac030_is_disk(name) && names->size() < 16)
+	if ((mac030_is_disk(name) || mac030_is_cdrom(name)) && names->size() < 24)
 		names->push_back(name);
 }
 
@@ -86,6 +86,14 @@ static void add_disks(void)
 		string path = string("mac030/") + disks[i];
 		printf("mac030: disk %d: %s\n", i + 1, path.c_str());
 		PrefsAddString("disk", path.c_str());
+	}
+	const char *cds[MAC030_MAX_CDROMS];
+	int ncd = mac030_cdrom_pick(p.data(), (int)p.size(), cds, MAC030_MAX_CDROMS);
+	PrefsReplaceBool("nocdrom", ncd == 0);
+	for (int i = 0; i < ncd; i++) {
+		string path = string("mac030/") + cds[i];
+		printf("mac030: cdrom %d: %s\n", i + 1, path.c_str());
+		PrefsAddString("cdrom", path.c_str());
 	}
 }
 

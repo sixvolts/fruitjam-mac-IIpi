@@ -74,6 +74,7 @@ set(PSRAM_RXDELAY "" CACHE STRING "PSRAM QMI RX delay in half system clocks (def
 set(FLASH_CLKDIV "" CACHE STRING "Flash QMI clock divider after clock setup (default: 2)")
 set(FLASH_RXDELAY "" CACHE STRING "Flash QMI RX delay after clock setup (default: 2)")
 set(VREG_VOLTAGE "" CACHE STRING "Core voltage, e.g. 1_25 for 1.25V (default: 1.20V when overclocked)")
+option(MAC030_288MHZ "Run clk_sys at 288 MHz (576 MHz pll_usb) instead of 264 MHz" OFF)
 
 if (PERF_STATS)
   set(FIRMWARE "mac-iipi-perf")
@@ -115,6 +116,9 @@ foreach(KNOB PSRAM_CLKDIV PSRAM_RXDELAY FLASH_CLKDIV FLASH_RXDELAY)
 endforeach()
 if (NOT "${VREG_VOLTAGE}" STREQUAL "")
   add_compile_definitions(VREG_VOLTAGE_OVERRIDE=VREG_VOLTAGE_${VREG_VOLTAGE})
+endif()
+if (MAC030_288MHZ)
+  add_compile_definitions(MAC030_288MHZ=1)
 endif()
 if (REMOTE_BOOTSEL)
   add_compile_definitions(REMOTE_BOOTSEL=1)
@@ -165,7 +169,7 @@ set_source_files_properties(${MU_DIR}/Musashi/m68kcpu.c ${MAC030_GEN}/m68kops.c
 # The handlers keep the CPU state in registers (Musashi/m68kcpu.h, m68kexec.c)
 set_source_files_properties(${MAC030_GEN}/m68kops.c PROPERTIES COMPILE_DEFINITIONS MAC030_GREG_FILE=1)
 
-set(BII_NAMES emul_op rom_patches sony disk video slot_rom adb xpram timer
+set(BII_NAMES emul_op rom_patches sony disk cdrom video slot_rom adb xpram timer
     macos_util rsrc_patches user_strings main prefs prefs_items audio)
 list(TRANSFORM BII_NAMES PREPEND ${BII_DIR}/ OUTPUT_VARIABLE BII_CPP)
 list(TRANSFORM BII_CPP APPEND .cpp)
@@ -190,7 +194,7 @@ add_library(mac030_core STATIC
   ${MAC030_DIR}/timer_board.cpp ${MAC030_DIR}/rtc_board.cpp ${MAC030_DIR}/video_board.cpp ${MAC030_DIR}/input.cpp
   ${MAC030_DIR}/audio_board.cpp ${MAC030_DIR}/sound_ring.c
   ${MAC030_DIR}/clock.c ${MAC030_DIR}/disks.c ${MAC030_DIR}/msgscreen.c ${MAC030_DIR}/chime.c ${MAC030_CHIME_SRC} ${MAC030_DIR}/rom030.c ${MAC030_DIR}/optable.c
-  ${MAC030_DIR}/adb_keymap.c ${MAC030_DIR}/memmap.c ${MAC030_DIR}/scan.c ${MAC030_DIR}/dott_blit.c ${MAC030_DIR}/dott_mix.c
+  ${MAC030_DIR}/adb_keymap.c ${MAC030_DIR}/memmap.c ${MAC030_DIR}/sane.c ${MAC030_DIR}/scan.c ${MAC030_DIR}/dott_blit.c ${MAC030_DIR}/dott_mix.c ${MAC030_DIR}/wc2_blit.c
   ${MAC030_DIR}/pico/boot030.cpp
   )
 target_include_directories(mac030_core PRIVATE

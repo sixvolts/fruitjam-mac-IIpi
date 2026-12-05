@@ -56,5 +56,11 @@ int main(void)
 	CHECK(!mac030_startup_name("a-very-long-name-that-does-not-fit.img", 38, name, sizeof name));
 	CHECK(mac030_is_disk("hd.img") && mac030_is_disk("X.IMG"));
 	CHECK(!mac030_is_disk("._hd.img") && !mac030_is_disk("clock.bin") && !mac030_is_disk(".img"));
+	CHECK(mac030_is_cdrom("warcraft2.iso") && mac030_is_cdrom("GAME.TOAST") && mac030_is_cdrom("a.Iso"));
+	CHECK(!mac030_is_cdrom("._cd.iso") && !mac030_is_cdrom(".iso") && !mac030_is_cdrom(".toast") && !mac030_is_cdrom("hd.img"));
+	const char *cds[] = { "z.toast", "._a.iso", "hd.img", "B.ISO", "a.toast" };
+	const char *cd_out[MAC030_MAX_CDROMS];
+	CHECK(mac030_cdrom_pick(cds, 5, cd_out, MAC030_MAX_CDROMS) == MAC030_MAX_CDROMS);
+	CHECK(!strcmp(cd_out[0], "a.toast") && !strcmp(cd_out[1], "B.ISO"));
 	return CHECK_DONE("disks_test");
 }

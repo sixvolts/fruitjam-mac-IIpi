@@ -29,6 +29,9 @@ const uint16 M68K_NOP = 0x4e71;
 // handled by the CPU glue before EmulOp)
 const uint16 M68K_EMUL_OP_DOTT_BLIT = 0x71e0;
 const int M68K_EMUL_OP_DOTT_COUNT = 19;	// mac030: 17 copies, the masked copy, the mixer
+// Warcraft II v1.22 CODE 19 blit/fog routines: 0x71d0 + index
+const uint16 M68K_EMUL_OP_WC2_BLIT = 0x71d0;
+const int M68K_EMUL_OP_WC2_COUNT = 6;
 const uint16 M68K_RTS = 0x4e75;
 const uint16 M68K_RTD = 0x4e74;
 const uint16 M68K_RTR = 0x4e77;

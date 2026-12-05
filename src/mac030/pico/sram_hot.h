@@ -3,12 +3,8 @@
  * declarations must match m68kcpu.h's definitions; uint is unsigned int. */
 #define MAC030_SRAM_HELPER(name) __attribute__((section(".time_critical." #name)))
 static inline unsigned int m68ki_get_ea_ix(unsigned int An) MAC030_SRAM_HELPER(m68ki_get_ea_ix);
-static unsigned int m68ki_get_ea_ix_full(unsigned int An, unsigned int extension) MAC030_SRAM_HELPER(m68ki_get_ea_ix_full);	/* M68K_INLINE_BRIEF_EA */
-static inline unsigned int m68ki_init_exception(void) MAC030_SRAM_HELPER(m68ki_init_exception);
 static inline void m68ki_set_sr_noint(unsigned int value) MAC030_SRAM_HELPER(m68ki_set_sr_noint);
-static inline void m68ki_check_interrupts(void) MAC030_SRAM_HELPER(m68ki_check_interrupts);
-static inline void m68ki_push_32(unsigned int value) MAC030_SRAM_HELPER(m68ki_push_32);	/* every A-trap */
-static inline void m68ki_stack_frame_0000(unsigned int pc, unsigned int sr, unsigned int vector) MAC030_SRAM_HELPER(m68ki_stack_frame_0000);
+static inline void m68ki_push_32(unsigned int value) MAC030_SRAM_HELPER(m68ki_push_32);
 static inline unsigned int OPER_AY_DI_8(void) MAC030_SRAM_HELPER(OPER_AY_DI_8);
 static inline unsigned int OPER_AY_DI_16(void) MAC030_SRAM_HELPER(OPER_AY_DI_16);
 static inline unsigned int OPER_AY_DI_32(void) MAC030_SRAM_HELPER(OPER_AY_DI_32);

@@ -63,7 +63,24 @@ int main(void)
 	Sys_close(fh);
 
 	fh = Sys_open(path, true);	/* asked read-only */
-	CHECK(fh != NULL && SysIsReadOnly(fh));
+	CHECK(fh != NULL && SysIsReadOnly(fh) && SysIsFixedDisk(fh));
+	Sys_close(fh);
+
+	/* CD-ROM open: always read-only, removable, valid TOC */
+	fh = Sys_open(path, false, true);
+	CHECK(fh != NULL && SysIsReadOnly(fh) && !SysIsFixedDisk(fh));
+	CHECK(Sys_write(fh, out, 0, 512) == 0);
+	uint8_t toc[64] = {0};
+	CHECK(SysCDReadTOC(fh, toc));
+	CHECK(toc[1] == 18 && toc[2] == 1 && toc[3] == 1);
+	CHECK(toc[5] == 0x14 && toc[6] == 1 && toc[10] == 2);
+	CHECK(toc[14] == 0xaa);
+	uint8_t pos[16] = {0};
+	CHECK(SysCDGetPosition(fh, pos) && pos[1] == 0x15);
+	uint8_t vl = 0, vr = 0;
+	SysCDSetVolume(fh, 0x80, 0x40);
+	SysCDGetVolume(fh, vl, vr);
+	CHECK(vl == 0x80 && vr == 0x40);
 	Sys_close(fh);
 
 	CHECK(Sys_open("/tmp/mac030-no-such-file.img", false) == NULL);

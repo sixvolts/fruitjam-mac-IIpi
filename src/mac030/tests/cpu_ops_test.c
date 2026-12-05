@@ -366,6 +366,383 @@ static void test_kernels(void)
 	CHECK(m68k_get_reg(NULL, M68K_REG_A0) == 0x6100u);
 }
 
+static void test_move32_pi_pi(void)
+{
+	/* Verify MOVE.L (A0)+, (A1)+ raw fast path across RAM->RAM, RAM->FB,
+	 * negative/positive/zero/LSB-0x80 CCR flags, and (A0)+,(A0)+ */
+	const uint32_t vals[4] = { 0x80000001u, 0x00000080u, 0x00000000u, 0x7fffffffu };
+	const uint16_t exp_ccr[4] = { 0x08, 0x00, 0x04, 0x00 }; /* N, none, Z, none */
+	for (int i = 0; i < 4; i++)
+		wr32(g_ram, 0x7000 + (uint32_t)i * 4, vals[i]);
+
+	/* Run each value into RAM (0x7100) and into FB (MEMMAP_FB_MAC + 16), capturing SR */
+	uint32_t p = 0x2000;
+	wr16(g_ram, p, 0x22d8); p += 2; /* move.l (a0)+, (a1)+ */
+	wr16(g_ram, p, 0x40c7); p += 2; /* move sr, d7 */
+	wr16(g_ram, p, 0x4e72); p += 2; wr16(g_ram, p, 0x2000);
+	for (int mode = 0; mode < 2; mode++) {
+		uint32_t dst_base = mode == 0 ? 0x7100u : (MEMMAP_FB_MAC + 16u);
+		for (int i = 0; i < 4; i++) {
+			reset_to(0x2000, 0x4000);
+			m68k_set_reg(M68K_REG_SR, 0x2013); /* X=1, V=1, C=1 */
+			m68k_set_reg(M68K_REG_A0, 0x7000u + (uint32_t)i * 4);
+			m68k_set_reg(M68K_REG_A1, dst_base + (uint32_t)i * 4);
+			m68k_execute(50);
+			uint32_t got = mode == 0 ? rd32(g_ram, 0x7100u + (uint32_t)i * 4)
+						 : rd32(g_fb, 16u + (uint32_t)i * 4);
+			CHECK(got == vals[i]);
+			CHECK((m68k_get_reg(NULL, M68K_REG_D7) & 0x1fu) == (0x10u | exp_ccr[i]));
+			CHECK(m68k_get_reg(NULL, M68K_REG_A0) == 0x7004u + (uint32_t)i * 4);
+			CHECK(m68k_get_reg(NULL, M68K_REG_A1) == dst_base + 4u + (uint32_t)i * 4);
+		}
+	}
+
+	/* Same register: move.l (a0)+, (a0)+ copies *(a0) to *(a0+4) and advances a0 by 8 */
+	wr32(g_ram, 0x7200, 0xdeadbeefu);
+	wr32(g_ram, 0x7204, 0);
+	p = 0x2000;
+	wr16(g_ram, p, 0x20d8); p += 2; /* move.l (a0)+, (a0)+ */
+	wr16(g_ram, p, 0x4e72); p += 2; wr16(g_ram, p, 0x2000);
+	reset_to(0x2000, 0x4000);
+	m68k_set_reg(M68K_REG_A0, 0x7200);
+	m68k_execute(50);
+	CHECK(rd32(g_ram, 0x7204) == 0xdeadbeefu);
+	CHECK(m68k_get_reg(NULL, M68K_REG_A0) == 0x7208u);
+}
+
+static void test_move_and_or_fast(void)
+{
+	/* Verify MOVE.L (d,A0),(d,A1), MOVE.L (A0),(A1), OR.L D0,(d,A1)/(A1),
+	 * MOVE.B/W (d,A0),D0, MOVEA.L (d,A0),A2, MOVE.B #imm,(d,A1), MOVE.B/L D0,(d,A1) */
+	const uint32_t vals[4] = { 0x80000001u, 0x00000080u, 0x00000000u, 0x7fffffffu };
+	const uint16_t exp_ccr[4] = { 0x08, 0x00, 0x04, 0x00 };
+	for (int i = 0; i < 4; i++)
+		wr32(g_ram, 0x7300 + (uint32_t)i * 4, vals[i]);
+
+	/* 1. move.l (-4,a0), (8,a1) across RAM->RAM and RAM->FB */
+	uint32_t p = 0x2000;
+	wr16(g_ram, p, 0x2368); p += 2; wr16(g_ram, p, 0xfffc); p += 2; wr16(g_ram, p, 0x0008); p += 2;
+	wr16(g_ram, p, 0x40c7); p += 2; /* move sr, d7 */
+	wr16(g_ram, p, 0x4e72); p += 2; wr16(g_ram, p, 0x2000);
+	for (int mode = 0; mode < 2; mode++) {
+		uint32_t dst_base = mode == 0 ? 0x7400u : (MEMMAP_FB_MAC + 64u);
+		for (int i = 0; i < 4; i++) {
+			reset_to(0x2000, 0x4000);
+			m68k_set_reg(M68K_REG_SR, 0x2013);
+			m68k_set_reg(M68K_REG_A0, 0x7304u + (uint32_t)i * 4);
+			m68k_set_reg(M68K_REG_A1, dst_base - 8u + (uint32_t)i * 4);
+			m68k_execute(50);
+			uint32_t got = mode == 0 ? rd32(g_ram, 0x7400u + (uint32_t)i * 4)
+						 : rd32(g_fb, 64u + (uint32_t)i * 4);
+			CHECK(got == vals[i]);
+			CHECK((m68k_get_reg(NULL, M68K_REG_D7) & 0x1fu) == (0x10u | exp_ccr[i]));
+		}
+	}
+
+	/* 2. move.l (a0), (a1) across RAM->RAM and RAM->FB */
+	p = 0x2000;
+	wr16(g_ram, p, 0x2290); p += 2; /* move.l (a0), (a1) */
+	wr16(g_ram, p, 0x40c7); p += 2;
+	wr16(g_ram, p, 0x4e72); p += 2; wr16(g_ram, p, 0x2000);
+	for (int mode = 0; mode < 2; mode++) {
+		uint32_t dst_base = mode == 0 ? 0x7420u : (MEMMAP_FB_MAC + 96u);
+		for (int i = 0; i < 4; i++) {
+			reset_to(0x2000, 0x4000);
+			m68k_set_reg(M68K_REG_SR, 0x2013);
+			m68k_set_reg(M68K_REG_A0, 0x7300u + (uint32_t)i * 4);
+			m68k_set_reg(M68K_REG_A1, dst_base + (uint32_t)i * 4);
+			m68k_execute(50);
+			uint32_t got = mode == 0 ? rd32(g_ram, 0x7420u + (uint32_t)i * 4)
+						 : rd32(g_fb, 96u + (uint32_t)i * 4);
+			CHECK(got == vals[i]);
+			CHECK((m68k_get_reg(NULL, M68K_REG_D7) & 0x1fu) == (0x10u | exp_ccr[i]));
+		}
+	}
+
+	/* 3. or.l d0, (-4,a1) and or.l d0, (a1) on RAM and FB */
+	p = 0x2000;
+	wr16(g_ram, p, 0x81a9); p += 2; wr16(g_ram, p, 0xfffc); p += 2; /* or.l d0, (-4,a1) */
+	wr16(g_ram, p, 0x40c6); p += 2; /* move sr, d6 */
+	wr16(g_ram, p, 0x8191); p += 2; /* or.l d0, (a1) */
+	wr16(g_ram, p, 0x40c7); p += 2; /* move sr, d7 */
+	wr16(g_ram, p, 0x4e72); p += 2; wr16(g_ram, p, 0x2000);
+	for (int mode = 0; mode < 2; mode++) {
+		uint32_t base = mode == 0 ? 0x7440u : (MEMMAP_FB_MAC + 128u);
+		if (mode == 0) { wr32(g_ram, 0x7440, 0x00ff0000u); wr32(g_ram, 0x7444, 0x00000000u); }
+		else           { wr32(g_fb, 128, 0x00ff0000u);     wr32(g_fb, 132, 0x00000000u); }
+		reset_to(0x2000, 0x4000);
+		m68k_set_reg(M68K_REG_SR, 0x2013);
+		m68k_set_reg(M68K_REG_D0, 0x80000055u);
+		m68k_set_reg(M68K_REG_A1, base + 4u);
+		m68k_execute(50);
+		uint32_t g0 = mode == 0 ? rd32(g_ram, 0x7440) : rd32(g_fb, 128);
+		uint32_t g1 = mode == 0 ? rd32(g_ram, 0x7444) : rd32(g_fb, 132);
+		CHECK(g0 == 0x80ff0055u);
+		CHECK(g1 == 0x80000055u);
+		CHECK((m68k_get_reg(NULL, M68K_REG_D6) & 0x1fu) == 0x18u); /* X|N */
+		CHECK((m68k_get_reg(NULL, M68K_REG_D7) & 0x1fu) == 0x18u); /* X|N */
+	}
+
+	/* 4. move.b/w (d,a0), d0 + movea.l (d,a0), a2 (RAM + ROM slow path) + move.b #imm,(d,a1) + move.b/l d,(d,a1) */
+	wr32(g_ram, 0x7460, 0x81ab55ccu);
+	wr32(g_rom, 0x0400, 0x12349876u);
+	p = 0x2000;
+	wr16(g_ram, p, 0x1028); p += 2; wr16(g_ram, p, 0x0001); p += 2; /* move.b (1,a0), d0 -> 0xab (N) */
+	wr16(g_ram, p, 0x40c4); p += 2; /* move sr, d4 */
+	wr16(g_ram, p, 0x3228); p += 2; wr16(g_ram, p, 0x0002); p += 2; /* move.w (2,a0), d1 -> 0x55cc */
+	wr16(g_ram, p, 0x2468); p += 2; wr16(g_ram, p, 0x0000); p += 2; /* movea.l (0,a0), a2 -> 0x81ab55cc */
+	wr16(g_ram, p, 0x137c); p += 2; wr16(g_ram, p, 0x00fe); p += 2; wr16(g_ram, p, 0xfffc); p += 2; /* move.b #$fe, (-4,a1) */
+	wr16(g_ram, p, 0x40c5); p += 2; /* move sr, d5 */
+	wr16(g_ram, p, 0x1340); p += 2; wr16(g_ram, p, 0x0001); p += 2; /* move.b d0, (1,a1) */
+	wr16(g_ram, p, 0x1280); p += 2;                                 /* move.b d0, (a1) */
+	wr16(g_ram, p, 0x2341); p += 2; wr16(g_ram, p, 0x0004); p += 2; /* move.l d1, (4,a1) */
+	/* ROM slow paths via a3 = RAM_SZ + 0x400 */
+	wr16(g_ram, p, 0x162b); p += 2; wr16(g_ram, p, 0x0000); p += 2; /* move.b (0,a3), d3 -> 0x12 */
+	wr16(g_ram, p, 0x3c2b); p += 2; wr16(g_ram, p, 0x0002); p += 2; /* move.w (2,a3), d6 -> 0x9876 */
+	wr16(g_ram, p, 0x286b); p += 2; wr16(g_ram, p, 0x0000); p += 2; /* movea.l (0,a3), a4 -> 0x12349876 */
+	wr16(g_ram, p, 0x4e72); p += 2; wr16(g_ram, p, 0x2000);
+
+	reset_to(0x2000, 0x4000);
+	m68k_set_reg(M68K_REG_D0, 0x11223344u);
+	m68k_set_reg(M68K_REG_D1, 0xaabb0000u);
+	m68k_set_reg(M68K_REG_D3, 0xffffffffu);
+	m68k_set_reg(M68K_REG_D6, 0x11110000u);
+	m68k_set_reg(M68K_REG_A0, 0x7460u);
+	m68k_set_reg(M68K_REG_A1, 0x7480u);
+	m68k_set_reg(M68K_REG_A3, RAM_SZ + 0x400u);
+	m68k_execute(500);
+	CHECK(m68k_get_reg(NULL, M68K_REG_D0) == 0x112233abu);
+	CHECK((m68k_get_reg(NULL, M68K_REG_D4) & 0x0fu) == 0x08u); /* N */
+	CHECK(m68k_get_reg(NULL, M68K_REG_D1) == 0xaabb55ccu);
+	CHECK(m68k_get_reg(NULL, M68K_REG_A2) == 0x81ab55ccu);
+	CHECK(g_ram[0x747c] == 0xfeu);
+	CHECK((m68k_get_reg(NULL, M68K_REG_D5) & 0x0fu) == 0x08u); /* N */
+	CHECK(g_ram[0x7480] == 0xabu);
+	CHECK(g_ram[0x7481] == 0xabu);
+	CHECK(rd32(g_ram, 0x7484) == 0xaabb55ccu);
+	CHECK(m68k_get_reg(NULL, M68K_REG_D3) == 0xffffff12u);
+	CHECK(m68k_get_reg(NULL, M68K_REG_D6) == 0x11119876u);
+	CHECK(m68k_get_reg(NULL, M68K_REG_A4) == 0x12349876u);
+}
+
+extern int mac030_rom_blit_ok;
+
+/* Build clean-room synthetic Duff's device matching the +0x2cdc0..+0x2ce0e
+ * control flow, then differentially compare 68k execution (ok=0) vs native (ok=1). */
+static void run_rom_blit_case(uint32_t src_addr, uint32_t dst_addr, uint32_t n_longs,
+			      uint32_t rows, int16_t src_bump, int16_t dst_bump,
+			      uint32_t d2_mask, uint32_t d3_mask, int dst_is_fb)
+{
+	/* Setup entry A0 and D6 from n_longs (>= 1):
+	 *   n_longs = first_longs + (d6 << 4), first_longs in 0..16 */
+	uint32_t rem = n_longs & 15u;
+	uint32_t d6  = (n_longs - (rem ? rem : 16u)) >> 4;
+	uint32_t a0  = RAM_SZ + 0x2cdf2u - (rem ? (rem << 1) : 32u);
+	if (rem == 0 && n_longs >= 16u) {
+		/* Matches QuickDraw's exact encoding for multiples of 16:
+		 * A0 = +0x2cdf2 (the dbra itself), D6 = n_longs / 16 */
+		a0 = RAM_SZ + 0x2cdf2u;
+		d6 = n_longs >> 4;
+	}
+
+	uint8_t *ref_buf = malloc(dst_is_fb ? MEMMAP_FB_SIZE : 0x20000u);
+	uint32_t ref_regs[6], ref_sr;
+	uint8_t *orig_ram = malloc(0x20000u);
+	/* Fill test region [0x20000..0x40000) and FB with deterministic pattern */
+	for (uint32_t i = 0; i < 0x20000u; i++)
+		orig_ram[i] = (uint8_t)((i * 73u + 19u) ^ (i >> 7));
+
+	for (int native = 0; native < 2; native++) {
+		memcpy(g_ram + 0x20000u, orig_ram, 0x20000u);
+		for (uint32_t i = 0; i < MEMMAP_FB_SIZE; i++)
+			g_fb[i] = (uint8_t)((i * 37u + 5u) & 0xffu);
+
+		mac030_rom_blit_ok = native;
+		reset_to(RAM_SZ + 0x2cdc0u, 0x4000u);
+		m68k_set_reg(M68K_REG_A0, a0);
+		m68k_set_reg(M68K_REG_A2, (uint32_t)(uint16_t)src_bump);
+		m68k_set_reg(M68K_REG_A3, (uint32_t)(uint16_t)dst_bump);
+		m68k_set_reg(M68K_REG_A4, src_addr);
+		m68k_set_reg(M68K_REG_A5, dst_addr);
+		m68k_set_reg(M68K_REG_D0, 0xaaaa0000u);
+		m68k_set_reg(M68K_REG_D1, 0xbbbb1111u);
+		m68k_set_reg(M68K_REG_D2, d2_mask);
+		m68k_set_reg(M68K_REG_D3, d3_mask);
+		m68k_set_reg(M68K_REG_D4, ~d2_mask);
+		m68k_set_reg(M68K_REG_D5, ~d3_mask);
+		m68k_set_reg(M68K_REG_D6, 0xcccc0000u | d6);
+		m68k_set_reg(M68K_REG_D7, 0xdddd0000u | ((rows - 1u) & 0xffffu));
+		m68k_execute(500000);
+
+		uint32_t cur_regs[6] = {
+			m68k_get_reg(NULL, M68K_REG_A4),
+			m68k_get_reg(NULL, M68K_REG_A5),
+			m68k_get_reg(NULL, M68K_REG_D0),
+			m68k_get_reg(NULL, M68K_REG_D1),
+			m68k_get_reg(NULL, M68K_REG_D7),
+			m68k_get_reg(NULL, M68K_REG_PC),
+		};
+		uint32_t cur_sr = m68k_get_reg(NULL, M68K_REG_SR) & 0x1fu;
+		if (native == 0) {
+			memcpy(ref_regs, cur_regs, sizeof(ref_regs));
+			ref_sr = cur_sr;
+			if (dst_is_fb) memcpy(ref_buf, g_fb, MEMMAP_FB_SIZE);
+			else           memcpy(ref_buf, g_ram + 0x20000u, 0x20000u);
+		} else {
+			for (int k = 0; k < 6; k++)
+				CHECK(cur_regs[k] == ref_regs[k]);
+			CHECK(cur_sr == ref_sr);
+			if (dst_is_fb) CHECK(memcmp(ref_buf, g_fb, MEMMAP_FB_SIZE) == 0);
+			else           CHECK(memcmp(ref_buf, g_ram + 0x20000u, 0x20000u) == 0);
+		}
+	}
+	mac030_rom_blit_ok = 0;
+	free(ref_buf);
+	free(orig_ram);
+}
+
+static void test_rom_blit(void)
+{
+	/* Synthetic 68k loop at ROM +0x2cdc0..+0x2ce10 */
+	uint32_t p = 0x2cdc0u;
+	wr16(g_rom, p, 0x2202); p += 2; /* move.l d2, d1 */
+	wr16(g_rom, p, 0x670a); p += 2; /* beq.s +0x2cdce */
+	wr16(g_rom, p, 0x201c); p += 2; /* move.l (a4)+, d0 */
+	wr16(g_rom, p, 0xc084); p += 2; /* and.l d4, d0 */
+	wr16(g_rom, p, 0xc295); p += 2; /* and.l (a5), d1 */
+	wr16(g_rom, p, 0x8081); p += 2; /* or.l d1, d0 */
+	wr16(g_rom, p, 0x2ac0); p += 2; /* move.l d0, (a5)+ */
+	/* +0x2cdce: */
+	wr16(g_rom, p, 0x3006); p += 2; /* move.w d6, d0 */
+	wr16(g_rom, p, 0x4ed0); p += 2; /* jmp (a0) */
+	for (int i = 0; i < 16; i++) {
+		wr16(g_rom, p, 0x2adc); p += 2; /* move.l (a4)+, (a5)+ */
+	}
+	/* +0x2cdf2: */
+	wr16(g_rom, p, 0x51c8); p += 2; wr16(g_rom, p, 0xffde); p += 2; /* dbra d0, +0x2cdd2 */
+	/* +0x2cdf6: */
+	wr16(g_rom, p, 0x2203); p += 2; /* move.l d3, d1 */
+	wr16(g_rom, p, 0x670a); p += 2; /* beq.s +0x2ce04 */
+	wr16(g_rom, p, 0x201c); p += 2; /* move.l (a4)+, d0 */
+	wr16(g_rom, p, 0xc085); p += 2; /* and.l d5, d0 */
+	wr16(g_rom, p, 0xc295); p += 2; /* and.l (a5), d1 */
+	wr16(g_rom, p, 0x8081); p += 2; /* or.l d1, d0 */
+	wr16(g_rom, p, 0x2ac0); p += 2; /* move.l d0, (a5)+ */
+	/* +0x2ce04: */
+	wr16(g_rom, p, 0xd8ca); p += 2; /* adda.w a2, a4 */
+	wr16(g_rom, p, 0xdacb); p += 2; /* adda.w a3, a5 */
+	wr16(g_rom, p, 0x51cf); p += 2; wr16(g_rom, p, 0xffb6); p += 2; /* dbra d7, +0x2cdc0 */
+	/* +0x2ce0c: stop #$2000 */
+	wr16(g_rom, p, 0x4e72); p += 2; wr16(g_rom, p, 0x2000);
+
+	/* 1. Contiguous full-width RAM -> FB (640 bytes/row x 10 rows) */
+	run_rom_blit_case(0x20000u, MEMMAP_FB_MAC, 160, 10, 0, 0, 0, 0, 1);
+	/* 2. Strided RAM -> FB across widths 1, 2, 15, 16, 17, 33 */
+	const uint32_t ws[6] = { 1, 2, 15, 16, 17, 33 };
+	for (int i = 0; i < 6; i++)
+		run_rom_blit_case(0x20100u, MEMMAP_FB_MAC + 128u, ws[i], 5, 16, 64, 0, 0, 1);
+	/* 3. Negative stride (bottom-to-top) RAM -> RAM */
+	run_rom_blit_case(0x28000u, 0x38000u, 16, 4, -128, -128, 0, 0, 0);
+	/* 4. Masked left & right edges (single-row fast path) */
+	run_rom_blit_case(0x20000u, MEMMAP_FB_MAC + 64u, 17, 4, 8, 12, 0xff000000u, 0x000000ffu, 1);
+	/* 5. Overlapping multi-row RAM -> RAM scroll (down and up) */
+	run_rom_blit_case(0x24000u, 0x24100u, 32, 6, 128, 128, 0, 0, 0);
+	run_rom_blit_case(0x24100u, 0x24000u, 32, 6, 128, 128, 0, 0, 0);
+	/* 6. Forward intra-row overlap (must fall back to 68k and match byte-for-byte) */
+	run_rom_blit_case(0x25000u, 0x25004u, 12, 2, 16, 16, 0, 0, 0);
+}
+
+extern int mac030_rom_blit_unaligned_ok;
+
+static void run_unaligned_case(uint32_t src_addr, uint32_t dst_addr, int32_t bit_off,
+			       uint16_t d2_cnt, int16_t step, uint32_t left_mask,
+			       uint32_t right_mask, uint32_t inv_mask, int dst_is_fb)
+{
+	uint8_t *ref_buf = malloc(dst_is_fb ? MEMMAP_FB_SIZE : 0x20000u);
+	uint8_t *orig_ram = malloc(0x20000u);
+	uint32_t ref_regs[6], ref_sr;
+	for (uint32_t i = 0; i < 0x20000u; i++)
+		orig_ram[i] = (uint8_t)((i * 97u + 31u) ^ (i >> 6));
+
+	for (int native = 0; native < 2; native++) {
+		memcpy(g_ram + 0x20000u, orig_ram, 0x20000u);
+		for (uint32_t i = 0; i < MEMMAP_FB_SIZE; i++)
+			g_fb[i] = (uint8_t)((i * 53u + 11u) & 0xffu);
+
+		mac030_rom_blit_unaligned_ok = native;
+		reset_to(RAM_SZ + 0x2ce12u, 0x4000u);
+		m68k_set_reg(M68K_REG_A0, (uint32_t)(uint16_t)step);
+		m68k_set_reg(M68K_REG_A4, src_addr);
+		m68k_set_reg(M68K_REG_A5, dst_addr);
+		m68k_set_reg(M68K_REG_D0, 0x12345678u);
+		m68k_set_reg(M68K_REG_D1, left_mask);
+		m68k_set_reg(M68K_REG_D2, 0x55550000u | d2_cnt);
+		m68k_set_reg(M68K_REG_D5, right_mask);
+		m68k_set_reg(M68K_REG_D6, (uint32_t)bit_off);
+		m68k_set_reg(M68K_REG_D7, inv_mask);
+		m68k_execute(500000);
+
+		uint32_t cur_regs[6] = {
+			m68k_get_reg(NULL, M68K_REG_A4),
+			m68k_get_reg(NULL, M68K_REG_A5),
+			m68k_get_reg(NULL, M68K_REG_D0),
+			m68k_get_reg(NULL, M68K_REG_D1),
+			m68k_get_reg(NULL, M68K_REG_D2),
+			m68k_get_reg(NULL, M68K_REG_PC),
+		};
+		uint32_t cur_sr = m68k_get_reg(NULL, M68K_REG_SR) & 0x1fu;
+		if (native == 0) {
+			memcpy(ref_regs, cur_regs, sizeof(ref_regs));
+			ref_sr = cur_sr;
+			if (dst_is_fb) memcpy(ref_buf, g_fb, MEMMAP_FB_SIZE);
+			else           memcpy(ref_buf, g_ram + 0x20000u, 0x20000u);
+		} else {
+			for (int k = 0; k < 6; k++)
+				CHECK(cur_regs[k] == ref_regs[k]);
+			CHECK(cur_sr == ref_sr);
+			if (dst_is_fb) CHECK(memcmp(ref_buf, g_fb, MEMMAP_FB_SIZE) == 0);
+			else           CHECK(memcmp(ref_buf, g_ram + 0x20000u, 0x20000u) == 0);
+		}
+	}
+	mac030_rom_blit_unaligned_ok = 0;
+	free(ref_buf);
+	free(orig_ram);
+}
+
+static void test_rom_blit_unaligned(void)
+{
+	/* Clean-room unaligned srcCopy loop at ROM +0x2ce10..+0x2ce30 */
+	uint32_t p = 0x2ce10u;
+	wr16(g_rom, p, 0xc285); p += 2; /* and.l d5, d1 */
+	wr16(g_rom, p, 0xe9d4); p += 2; wr16(g_rom, p, 0x0980); p += 2; /* bfextu (a4){d6:32}, d0 */
+	wr16(g_rom, p, 0xd8c8); p += 2; /* adda.w a0, a4 */
+	wr16(g_rom, p, 0xbf80); p += 2; /* eor.l d7, d0 */
+	wr16(g_rom, p, 0xc081); p += 2; /* and.l d1, d0 */
+	wr16(g_rom, p, 0x4681); p += 2; /* not.l d1 */
+	wr16(g_rom, p, 0xc295); p += 2; /* and.l (a5), d1 */
+	wr16(g_rom, p, 0x8081); p += 2; /* or.l d1, d0 */
+	wr16(g_rom, p, 0x2a80); p += 2; /* move.l d0, (a5) */
+	wr16(g_rom, p, 0xdac8); p += 2; /* adda.w a0, a5 */
+	wr16(g_rom, p, 0x72ff); p += 2; /* moveq #-1, d1 */
+	wr16(g_rom, p, 0x5342); p += 2; /* subq.w #1, d2 */
+	wr16(g_rom, p, 0x6ee6); p += 2; /* bgt.s +0x2ce12 */
+	wr16(g_rom, p, 0x67e2); p += 2; /* beq.s +0x2ce10 */
+	/* +0x2ce2e: stop #$2000 */
+	wr16(g_rom, p, 0x4e72); p += 2; wr16(g_rom, p, 0x2000);
+
+	/* 8-bit shifted (shift==0) RAM -> FB: counts 1, 2, 16, positive & negative D6 */
+	run_unaligned_case(0x20000u, MEMMAP_FB_MAC + 16u,   8,  0,  4, 0x00ffffffu, 0xffff0000u, 0, 1);
+	run_unaligned_case(0x20000u, MEMMAP_FB_MAC + 16u,  16,  1,  4, 0x00ffffffu, 0xffff0000u, 0, 1);
+	run_unaligned_case(0x20000u, MEMMAP_FB_MAC + 16u,  24, 15,  4, 0x00ffffffu, 0xffff0000u, 0, 1);
+	run_unaligned_case(0x20020u, MEMMAP_FB_MAC + 16u,  -8, 15,  4, 0xffffffffu, 0xffffffffu, 0, 1);
+	/* Bit-shifted (1-bit/4-bit) with srcCopy and notSrcCopy (inv=-1) */
+	run_unaligned_case(0x20020u, MEMMAP_FB_MAC + 64u,   3, 10,  4, 0x0fffffffu, 0xfff00000u, 0, 1);
+	run_unaligned_case(0x20020u, MEMMAP_FB_MAC + 64u,  -5, 10,  4, 0x0fffffffu, 0xfff00000u, 0xffffffffu, 1);
+	/* Right-to-left (step = -4) and overlapping horizontal scroll in RAM */
+	run_unaligned_case(0x24100u, 0x24104u,  8, 12, -4, 0xffff0000u, 0x00ffffffu, 0, 0);
+	run_unaligned_case(0x24004u, 0x24000u, 16, 12,  4, 0xffffffffu, 0xffffffffu, 0, 0);
+}
+
 int main(void)
 {
 	g_ram = calloc(1, RAM_SZ);
@@ -381,6 +758,10 @@ int main(void)
 
 	test_ram_rom_transitions();
 	test_movem();
+	test_move32_pi_pi();
+	test_move_and_or_fast();
+	test_rom_blit();
+	test_rom_blit_unaligned();
 	test_stack_and_sr();
 	test_030_indexed_ea();
 	test_kernels();

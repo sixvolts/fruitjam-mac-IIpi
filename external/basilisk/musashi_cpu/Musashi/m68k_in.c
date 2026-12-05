@@ -511,7 +511,8 @@ bfclr     32  .     .     1110110011......  A..DXWL...  . . U U U   .   .  20  2
 bfexts    32  .     d     1110101111000...  ..........  . . U U U   .   .   8   8   8
 bfexts    32  .     .     1110101111......  A..DXWLdx.  . . U U U   .   .  15  15  15
 bfextu    32  .     d     1110100111000...  ..........  . . U U U   .   .   8   8   8
-bfextu    32  .     .     1110100111......  A..DXWLdx.  . . U U U   .   .  15  15  15
+bfextu    32  .     ai    1110100111010...  ..........  . . U U U   .   .  15  15  15
+bfextu    32  .     .     1110100111......  ...DXWLdx.  . . U U U   .   .  15  15  15
 bfffo     32  .     d     1110110111000...  ..........  . . U U U   .   .  18  18  18
 bfffo     32  .     .     1110110111......  A..DXWLdx.  . . U U U   .   .  28  28  28
 bfins     32  .     d     1110111111000...  ..........  . . U U U   .   .  10  10  10
@@ -627,7 +628,8 @@ ext       16  .     .     0100100010000...  ..........  U U U U U   4   4   4   
 ext       32  .     .     0100100011000...  ..........  U U U U U   4   4   4   4   4
 extb      32  .     .     0100100111000...  ..........  . . U U U   .   .   4   4   4
 illegal    0  .     .     0100101011111100  ..........  U U U U U   4   4   4   4   4
-jmp       32  .     .     0100111011......  A..DXWLdx.  U U U U U   4   4   0   0   0
+jmp       32  .     ai    0100111011010...  ..........  U U U U U   4   4   0   0   0
+jmp       32  .     .     0100111011......  ...DXWLdx.  U U U U U   4   4   0   0   0
 jsr       32  .     .     0100111010......  A..DXWLdx.  U U U U U  12  12   0   0   0
 lea       32  .     .     0100...111......  A..DXWLdx.  U U U U U   0   0   2   2   2
 link      16  .     a7    0100111001010111  ..........  U U U U U  16  16   5   5   5
@@ -649,7 +651,8 @@ lsl       16  r     .     1110...101101...  ..........  U U U U U   6   6   6   
 lsl       32  r     .     1110...110101...  ..........  U U U U U   8   8   6   6   6
 lsl       16  .     .     1110001111......  A+-DXWL...  U U U U U   8   8   5   5   5
 move       8  d     d     0001...000000...  ..........  U U U U U   4   4   2   2   2
-move       8  d     .     0001...000......  A+-DXWLdxI  U U U U U   4   4   2   2   2
+move       8  d     di    0001...000101...  ..........  U U U U U   4   4   2   2   2
+move       8  d     .     0001...000......  A+-.XWLdxI  U U U U U   4   4   2   2   2
 move       8  ai    d     0001...010000...  ..........  U U U U U   8   8   4   4   4
 move       8  ai    .     0001...010......  A+-DXWLdxI  U U U U U   8   8   4   4   4
 move       8  pi    d     0001...011000...  ..........  U U U U U   8   8   4   4   4
@@ -661,7 +664,8 @@ move       8  pd    .     0001...100......  A+-DXWLdxI  U U U U U   8   8   5   
 move       8  pd7   d     0001111100000...  ..........  U U U U U   8   8   5   5   5
 move       8  pd7   .     0001111100......  A+-DXWLdxI  U U U U U   8   8   5   5   5
 move       8  di    d     0001...101000...  ..........  U U U U U  12  12   5   5   5
-move       8  di    .     0001...101......  A+-DXWLdxI  U U U U U  12  12   5   5   5
+move       8  di    i     0001...101111100  ..........  U U U U U  12  12   5   5   5
+move       8  di    .     0001...101......  A+-DXWLdx.  U U U U U  12  12   5   5   5
 move       8  ix    d     0001...110000...  ..........  U U U U U  14  14   7   7   7
 move       8  ix    .     0001...110......  A+-DXWLdxI  U U U U U  14  14   7   7   7
 move       8  aw    d     0001000111000...  ..........  U U U U U  12  12   4   4   4
@@ -670,7 +674,8 @@ move       8  al    d     0001001111000...  ..........  U U U U U  16  16   6   
 move       8  al    .     0001001111......  A+-DXWLdxI  U U U U U  16  16   6   6   6
 move      16  d     d     0011...000000...  ..........  U U U U U   4   4   2   2   2
 move      16  d     a     0011...000001...  ..........  U U U U U   4   4   2   2   2
-move      16  d     .     0011...000......  A+-DXWLdxI  U U U U U   4   4   2   2   2
+move      16  d     di    0011...000101...  ..........  U U U U U   4   4   2   2   2
+move      16  d     .     0011...000......  A+-.XWLdxI  U U U U U   4   4   2   2   2
 move      16  ai    d     0011...010000...  ..........  U U U U U   8   8   4   4   4
 move      16  ai    a     0011...010001...  ..........  U U U U U   8   8   4   4   4
 move      16  ai    .     0011...010......  A+-DXWLdxI  U U U U U   8   8   4   4   4
@@ -697,16 +702,19 @@ move      32  d     a     0010...000001...  ..........  U U U U U   4   4   2   
 move      32  d     .     0010...000......  A+-DXWLdxI  U U U U U   4   4   2   2   2
 move      32  ai    d     0010...010000...  ..........  U U U U U  12  12   4   4   4
 move      32  ai    a     0010...010001...  ..........  U U U U U  12  12   4   4   4
-move      32  ai    .     0010...010......  A+-DXWLdxI  U U U U U  12  12   4   4   4
+move      32  ai    ai    0010...010010...  ..........  U U U U U  12  12   4   4   4
+move      32  ai    .     0010...010......  .+-DXWLdxI  U U U U U  12  12   4   4   4
 move      32  pi    d     0010...011000...  ..........  U U U U U  12  12   4   4   4
 move      32  pi    a     0010...011001...  ..........  U U U U U  12  12   4   4   4
-move      32  pi    .     0010...011......  A+-DXWLdxI  U U U U U  12  12   4   4   4
+move      32  pi    pi    0010...011011...  ..........  U U U U U  12  12   4   4   4
+move      32  pi    .     0010...011......  A.-DXWLdxI  U U U U U  12  12   4   4   4
 move      32  pd    d     0010...100000...  ..........  U U U U U  12  14   5   5   5
 move      32  pd    a     0010...100001...  ..........  U U U U U  12  14   5   5   5
 move      32  pd    .     0010...100......  A+-DXWLdxI  U U U U U  12  14   5   5   5
 move      32  di    d     0010...101000...  ..........  U U U U U  16  16   5   5   5
 move      32  di    a     0010...101001...  ..........  U U U U U  16  16   5   5   5
-move      32  di    .     0010...101......  A+-DXWLdxI  U U U U U  16  16   5   5   5
+move      32  di    di    0010...101101...  ..........  U U U U U  16  16   5   5   5
+move      32  di    .     0010...101......  A+-.XWLdxI  U U U U U  16  16   5   5   5
 move      32  ix    d     0010...110000...  ..........  U U U U U  18  18   7   7   7
 move      32  ix    a     0010...110001...  ..........  U U U U U  18  18   7   7   7
 move      32  ix    .     0010...110......  A+-DXWLdxI  U U U U U  18  18   7   7   7
@@ -721,7 +729,8 @@ movea     16  .     a     0011...001001...  ..........  U U U U U   4   4   2   
 movea     16  .     .     0011...001......  A+-DXWLdxI  U U U U U   4   4   2   2   2
 movea     32  .     d     0010...001000...  ..........  U U U U U   4   4   2   2   2
 movea     32  .     a     0010...001001...  ..........  U U U U U   4   4   2   2   2
-movea     32  .     .     0010...001......  A+-DXWLdxI  U U U U U   4   4   2   2   2
+movea     32  .     di    0010...001101...  ..........  U U U U U   4   4   2   2   2
+movea     32  .     .     0010...001......  A+-.XWLdxI  U U U U U   4   4   2   2   2
 move      16  frc   d     0100001011000...  ..........  . U U U U   .   4   4   4   4
 move      16  frc   .     0100001011......  A+-DXWL...  . U U U U   .   8   4   4   4
 move      16  toc   d     0100010011000...  ..........  U U U U U  12  12   4   4   4
@@ -2747,6 +2756,58 @@ M68KMAKE_OP(bfextu, 32, ., d)
 }
 
 
+M68KMAKE_OP(bfextu, 32, ., ai)
+{
+	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
+	{
+#if MAC030 && !M68K_EMULATE_PMMU && !M68K_EMULATE_FC && !M68K_EMULATE_ADDRESS_ERROR && !M68K_EMULATE_TRACE
+		if (__builtin_expect(REG_PC == MAC030_RAM_SZ + 0x2ce14u && mac030_rom_blit_unaligned_ok, 0))
+		{
+			if (mac030_rom_blit_unaligned())
+				return;
+		}
+#endif
+		uint word2 = OPER_I_16();
+		sint offset = (word2>>6)&31;
+		uint width = word2;
+		uint data;
+		uint ea = EA_AY_AI_8();
+
+		if(BIT_B(word2))
+			offset = MAKE_INT_32(REG_D[offset&7]);
+		if(BIT_5(word2))
+			width = REG_D[width&7];
+
+		ea += offset / 8;
+		offset %= 8;
+		if(offset < 0)
+		{
+			offset += 8;
+			ea--;
+		}
+		width = ((width-1) & 31) + 1;
+
+		data = m68ki_read_32(ea);
+		data = MASK_OUT_ABOVE_32(data<<offset);
+
+		if((offset+width) > 32)
+			data |= (m68ki_read_8(ea+4) << offset) >> 8;
+
+		FLAG_N = NFLAG_32(data);
+		data  >>= (32 - width);
+
+		FLAG_Z = data;
+		FLAG_V = VFLAG_CLEAR;
+		FLAG_C = CFLAG_CLEAR;
+
+		REG_D[(word2 >> 12) & 7] = data;
+
+		return;
+	}
+	m68ki_exception_illegal();
+}
+
+
 M68KMAKE_OP(bfextu, 32, ., .)
 {
 	if(CPU_TYPE_IS_EC020_PLUS(CPU_TYPE))
@@ -4388,13 +4449,12 @@ M68KMAKE_OP(dbt, 16, ., .)
 M68KMAKE_OP(dbf, 16, ., .)
 {
 	uint* r_dst = &DY;
-	uint res = MASK_OUT_ABOVE_16(*r_dst - 1);
+	sint16 res = (sint16)(*r_dst - 1);
 
-	*r_dst = MASK_OUT_BELOW_16(*r_dst) | res;
-	if(res != 0xffff)
+	*r_dst = MASK_OUT_BELOW_16(*r_dst) | (uint16)res;
+	if (__builtin_expect(res != -1, 1))
 	{
-		uint offset = OPER_I_16();
-		REG_PC -= 2;
+		uint offset = m68ki_peek_imm_16();
 		m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
 		m68ki_branch_16(offset);
 		USE_CYCLES(CYC_DBCC_F_NOEXP);
@@ -4410,13 +4470,12 @@ M68KMAKE_OP(dbcc, 16, ., .)
 	if(M68KMAKE_NOT_CC)
 	{
 		uint* r_dst = &DY;
-		uint res = MASK_OUT_ABOVE_16(*r_dst - 1);
+		sint16 res = (sint16)(*r_dst - 1);
 
-		*r_dst = MASK_OUT_BELOW_16(*r_dst) | res;
-		if(res != 0xffff)
+		*r_dst = MASK_OUT_BELOW_16(*r_dst) | (uint16)res;
+		if (__builtin_expect(res != -1, 1))
 		{
-			uint offset = OPER_I_16();
-			REG_PC -= 2;
+			uint offset = m68ki_peek_imm_16();
 			m68ki_trace_t0();			   /* auto-disable (see m68kcpu.h) */
 			m68ki_branch_16(offset);
 			USE_CYCLES(CYC_DBCC_F_NOEXP);
@@ -5181,6 +5240,23 @@ M68KMAKE_OP(illegal, 0, ., .)
 	m68ki_exception_illegal();
 }
 
+M68KMAKE_OP(jmp, 32, ., ai)
+{
+	uint ea = EA_AY_AI_32();
+#if MAC030 && !M68K_EMULATE_PMMU && !M68K_EMULATE_FC && !M68K_EMULATE_ADDRESS_ERROR && !M68K_EMULATE_TRACE
+	if (__builtin_expect(REG_PC == MAC030_RAM_SZ + 0x2cdd2u && mac030_rom_blit_ok, 0))
+	{
+		if (mac030_rom_blit(ea))
+			return;
+	}
+#endif
+	m68ki_jump(ea);
+	m68ki_trace_t0();				   /* auto-disable (see m68kcpu.h) */
+	if(REG_PC == REG_PPC)
+		USE_ALL_CYCLES();
+}
+
+
 M68KMAKE_OP(jmp, 32, ., .)
 {
 	m68ki_jump(M68KMAKE_GET_EA_AY_32);
@@ -5633,6 +5709,32 @@ M68KMAKE_OP(move, 8, d, d)
 }
 
 
+M68KMAKE_OP(move, 8, d, di)
+{
+	uint ea = EA_AY_DI_8();
+#if MAC030 && !M68K_EMULATE_PMMU && !M68K_EMULATE_FC && !M68K_EMULATE_ADDRESS_ERROR && !M68K_EMULATE_TRACE
+	if (__builtin_expect(ea < MAC030_RAM_SZ, 1))
+	{
+		uint res = MAC030_RAM_PTR[ea];
+		uint *r_dst = &DX;
+		*r_dst = MASK_OUT_BELOW_8(*r_dst) | res;
+		FLAG_Z = res;
+		M68K_SET_NVC_N00(NFLAG_8(res));
+		return;
+	}
+	mac030_move8_d_slow(ea);
+	return;
+#endif
+	uint res = m68ki_read_8(ea);
+	uint* r_dst = &DX;
+
+	*r_dst = MASK_OUT_BELOW_8(*r_dst) | res;
+
+	FLAG_Z = res;
+	M68K_SET_NVC_N00(NFLAG_8(res));
+}
+
+
 M68KMAKE_OP(move, 8, d, .)
 {
 	uint res = M68KMAKE_GET_OPER_AY_8;
@@ -5650,6 +5752,10 @@ M68KMAKE_OP(move, 8, ai, d)
 	uint res = MASK_OUT_ABOVE_8(DY);
 	uint ea = EA_AX_AI_8();
 
+#if MAC030 && !M68K_EMULATE_PMMU && !M68K_EMULATE_FC && !M68K_EMULATE_ADDRESS_ERROR && !M68K_EMULATE_TRACE
+	mac030_move8_w_fast(ea, res);
+	return;
+#endif
 	m68ki_write_8(ea, res);
 
 	FLAG_Z = res;
@@ -5770,6 +5876,27 @@ M68KMAKE_OP(move, 8, di, d)
 	uint res = MASK_OUT_ABOVE_8(DY);
 	uint ea = EA_AX_DI_8();
 
+#if MAC030 && !M68K_EMULATE_PMMU && !M68K_EMULATE_FC && !M68K_EMULATE_ADDRESS_ERROR && !M68K_EMULATE_TRACE
+	mac030_move8_w_fast(ea, res);
+	return;
+#endif
+	m68ki_write_8(ea, res);
+
+	FLAG_Z = res;
+	M68K_SET_NVC_N00(NFLAG_8(res));
+}
+
+
+M68KMAKE_OP(move, 8, di, i)
+{
+	uint32 w = m68ki_read_imm_32();
+	uint res = (w >> 16) & 0xffu;
+	uint ea = AX + (sint32)(sint16)w;
+
+#if MAC030 && !M68K_EMULATE_PMMU && !M68K_EMULATE_FC && !M68K_EMULATE_ADDRESS_ERROR && !M68K_EMULATE_TRACE
+	mac030_move8_w_fast(ea, res);
+	return;
+#endif
 	m68ki_write_8(ea, res);
 
 	FLAG_Z = res;
@@ -5876,6 +6003,32 @@ M68KMAKE_OP(move, 16, d, d)
 M68KMAKE_OP(move, 16, d, a)
 {
 	uint res = MASK_OUT_ABOVE_16(AY);
+	uint* r_dst = &DX;
+
+	*r_dst = MASK_OUT_BELOW_16(*r_dst) | res;
+
+	FLAG_Z = res;
+	M68K_SET_NVC_N00(NFLAG_16(res));
+}
+
+
+M68KMAKE_OP(move, 16, d, di)
+{
+	uint ea = EA_AY_DI_16();
+#if MAC030 && !M68K_EMULATE_PMMU && !M68K_EMULATE_FC && !M68K_EMULATE_ADDRESS_ERROR && !M68K_EMULATE_TRACE
+	if (__builtin_expect(ea <= MAC030_RAM_SZ - 2u, 1))
+	{
+		uint res = mac030_be16(MAC030_RAM_PTR + ea);
+		uint *r_dst = &DX;
+		*r_dst = MASK_OUT_BELOW_16(*r_dst) | res;
+		FLAG_Z = res;
+		M68K_SET_NVC_N00(NFLAG_16(res));
+		return;
+	}
+	mac030_move16_d_slow(ea);
+	return;
+#endif
+	uint res = m68ki_read_16(ea);
 	uint* r_dst = &DX;
 
 	*r_dst = MASK_OUT_BELOW_16(*r_dst) | res;
@@ -6209,6 +6362,23 @@ M68KMAKE_OP(move, 32, ai, a)
 }
 
 
+M68KMAKE_OP(move, 32, ai, ai)
+{
+	uint src = EA_AY_AI_32();
+	uint dst = EA_AX_AI_32();
+#if MAC030 && !M68K_EMULATE_PMMU && !M68K_EMULATE_FC && !M68K_EMULATE_ADDRESS_ERROR && !M68K_EMULATE_TRACE && defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+	mac030_move32_fast(src, dst);
+	return;
+#endif
+	uint res = m68ki_read_32(src);
+
+	m68ki_write_32(dst, res);
+
+	FLAG_Z = res;
+	M68K_SET_NVC_N00(NFLAG_32(res));
+}
+
+
 M68KMAKE_OP(move, 32, ai, .)
 {
 	uint res = M68KMAKE_GET_OPER_AY_32;
@@ -6239,6 +6409,23 @@ M68KMAKE_OP(move, 32, pi, a)
 	uint ea = EA_AX_PI_32();
 
 	m68ki_write_32(ea, res);
+
+	FLAG_Z = res;
+	M68K_SET_NVC_N00(NFLAG_32(res));
+}
+
+
+M68KMAKE_OP(move, 32, pi, pi)
+{
+	uint src = EA_AY_PI_32();
+	uint dst = EA_AX_PI_32();
+#if MAC030 && !M68K_EMULATE_PMMU && !M68K_EMULATE_FC && !M68K_EMULATE_ADDRESS_ERROR && !M68K_EMULATE_TRACE && defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+	mac030_move32_fast(src, dst);
+	return;
+#endif
+	uint res = m68ki_read_32(src);
+
+	m68ki_write_32(dst, res);
 
 	FLAG_Z = res;
 	M68K_SET_NVC_N00(NFLAG_32(res));
@@ -6313,6 +6500,10 @@ M68KMAKE_OP(move, 32, di, d)
 	uint res = DY;
 	uint ea = EA_AX_DI_32();
 
+#if MAC030 && !M68K_EMULATE_PMMU && !M68K_EMULATE_FC && !M68K_EMULATE_ADDRESS_ERROR && !M68K_EMULATE_TRACE
+	mac030_move32_w_fast(ea, res);
+	return;
+#endif
 	m68ki_write_32(ea, res);
 
 	FLAG_Z = res;
@@ -6326,6 +6517,24 @@ M68KMAKE_OP(move, 32, di, a)
 	uint ea = EA_AX_DI_32();
 
 	m68ki_write_32(ea, res);
+
+	FLAG_Z = res;
+	M68K_SET_NVC_N00(NFLAG_32(res));
+}
+
+
+M68KMAKE_OP(move, 32, di, di)
+{
+	uint32 disps = m68ki_read_imm_32();
+	uint src = AY + (sint32)(sint16)(disps >> 16);
+	uint dst = AX + (sint32)(sint16)disps;
+#if MAC030 && !M68K_EMULATE_PMMU && !M68K_EMULATE_FC && !M68K_EMULATE_ADDRESS_ERROR && !M68K_EMULATE_TRACE && defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+	mac030_move32_fast(src, dst);
+	return;
+#endif
+	uint res = m68ki_read_32(src);
+
+	m68ki_write_32(dst, res);
 
 	FLAG_Z = res;
 	M68K_SET_NVC_N00(NFLAG_32(res));
@@ -6479,6 +6688,22 @@ M68KMAKE_OP(movea, 32, ., d)
 M68KMAKE_OP(movea, 32, ., a)
 {
 	AX = AY;
+}
+
+
+M68KMAKE_OP(movea, 32, ., di)
+{
+	uint ea = EA_AY_DI_32();
+#if MAC030 && !M68K_EMULATE_PMMU && !M68K_EMULATE_FC && !M68K_EMULATE_ADDRESS_ERROR && !M68K_EMULATE_TRACE
+	if (__builtin_expect(ea <= MAC030_RAM_SZ - 4u, 1))
+	{
+		AX = mac030_be32(MAC030_RAM_PTR + ea);
+		return;
+	}
+	mac030_movea32_slow(ea);
+	return;
+#endif
+	AX = m68ki_read_32(ea);
 }
 
 
@@ -8109,6 +8334,10 @@ M68KMAKE_OP(or, 16, re, .)
 M68KMAKE_OP(or, 32, re, .)
 {
 	uint ea = M68KMAKE_GET_EA_AY_32;
+#if MAC030 && !M68K_EMULATE_PMMU && !M68K_EMULATE_FC && !M68K_EMULATE_ADDRESS_ERROR && !M68K_EMULATE_TRACE && defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+	mac030_or32_mem_fast(ea, DX);
+	return;
+#endif
 	uint res = DX | m68ki_read_32(ea);
 
 	m68ki_write_32(ea, res);

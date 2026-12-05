@@ -10,11 +10,14 @@
 
 /* An open file with FatFs's cluster link map: with it, f_lseek finds a
  * cluster from the map instead of walking the FAT chain, which for a seek
- * deep into a 500MB disk image is up to a hundred single-sector reads */
-#define CLMT_WORDS 64	/* enough for 31 fragments */
+ * deep into a large disk image is up to a hundred single-sector reads.
+ * Exact table size is allocated dynamically so small files use almost no heap
+ * while fragmented large images still get fast seek (up to CLMT_MAX words). */
+#define CLMT_PROBE 64
+#define CLMT_MAX   1024	/* enough for 511 fragments (4 KB max) */
 typedef struct {
 	FIL f;	/* first, so mf_close can free the FIL pointer */
-	DWORD clmt[CLMT_WORDS];
+	DWORD *clmt;
 } open_file_t;
 
 void *mf_open(const char *path, bool want_write, bool *read_only)
@@ -23,7 +26,7 @@ void *mf_open(const char *path, bool want_write, bool *read_only)
 	if (f_stat(path, &fi) != FR_OK)
 		return NULL;
 	bool rw = want_write && !(fi.fattrib & AM_RDO);
-	open_file_t *o = malloc(sizeof *o);
+	open_file_t *o = calloc(1, sizeof *o);
 	if (!o)
 		return NULL;
 	FIL *f = &o->f;
@@ -31,14 +34,35 @@ void *mf_open(const char *path, bool want_write, bool *read_only)
 		free(o);
 		return NULL;
 	}
-	o->clmt[0] = CLMT_WORDS;
-	f->cltbl = o->clmt;
-	if (f_lseek(f, CREATE_LINKMAP) == FR_OK) {
-		printf("mac030: %s: fast seek (%u fragments)\n", path, (unsigned)((o->clmt[0] - 1) / 2));
-	} else {
-		f->cltbl = NULL;	/* too fragmented for the map: seek the slow way */
-		printf("mac030: %s: too fragmented for fast seek\n", path);
+	DWORD probe[CLMT_PROBE];
+	probe[0] = CLMT_PROBE;
+	f->cltbl = probe;
+	FRESULT fr = f_lseek(f, CREATE_LINKMAP);
+	DWORD need = probe[0];
+	f->cltbl = NULL;
+	if (fr == FR_OK && need >= 2) {
+		o->clmt = malloc(need * sizeof(DWORD));
+		if (o->clmt) {
+			memcpy(o->clmt, probe, need * sizeof(DWORD));
+			f->cltbl = o->clmt;
+			printf("mac030: %s: fast seek (%u fragments)\n", path, (unsigned)((need - 1) / 2));
+		}
+	} else if (fr == FR_NOT_ENOUGH_CORE && need >= 2 && need <= CLMT_MAX) {
+		o->clmt = malloc(need * sizeof(DWORD));
+		if (o->clmt) {
+			o->clmt[0] = need;
+			f->cltbl = o->clmt;
+			if (f_lseek(f, CREATE_LINKMAP) == FR_OK) {
+				printf("mac030: %s: fast seek (%u fragments)\n", path, (unsigned)((o->clmt[0] - 1) / 2));
+			} else {
+				free(o->clmt);
+				o->clmt = NULL;
+				f->cltbl = NULL;
+			}
+		}
 	}
+	if (!f->cltbl)
+		printf("mac030: %s: too fragmented for fast seek (%u words needed)\n", path, (unsigned)need);
 	*read_only = !rw;
 	return f;
 }
@@ -146,8 +170,10 @@ uint64_t mf_size(void *f)
 
 void mf_close(void *f)
 {
-	f_close((FIL *)f);
-	free(f);
+	open_file_t *o = (open_file_t *)f;
+	f_close(&o->f);
+	free(o->clmt);
+	free(o);
 }
 
 bool mf_save(const char *path, const void *buf, size_t len)

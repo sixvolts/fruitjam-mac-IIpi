@@ -1189,6 +1189,15 @@ static inline uint m68ki_read_opcode_16(void)
 #endif
 }
 
+static inline uint m68ki_peek_imm_16(void)
+{
+#if MAC030_GREG_TU
+	return mac030_be16((const unsigned char *)(greg_pcbase + REG_PC));
+#else
+	return m68k_read_immediate_16(ADDRESS_68K(REG_PC));
+#endif
+}
+
 static inline uint m68ki_read_imm_8(void)
 {
 	/* map read immediate 8 to read immediate 16 */
@@ -2129,11 +2138,379 @@ extern int M68K_ALINE_CALLBACK(int opcode);
 #endif
 
 #if MAC030 && !M68K_EMULATE_PMMU && !M68K_EMULATE_FC && !M68K_EMULATE_ADDRESS_ERROR && !M68K_EMULATE_TRACE
+/* Cold fallbacks so the RAM/FB fast paths of hot MOVE/OR handlers stay leaf functions */
+static void __attribute__((noinline, unused)) mac030_move32_slow(uint src, uint dst)
+{
+	uint res = m68ki_read_32(src);
+	m68ki_write_32(dst, res);
+	FLAG_Z = res;
+	M68K_SET_NVC_N00(NFLAG_32(res));
+}
+
+static void __attribute__((noinline, unused)) mac030_or32_mem_slow(uint ea, uint val)
+{
+	uint res = val | m68ki_read_32(ea);
+	m68ki_write_32(ea, res);
+	FLAG_Z = res;
+	M68K_SET_NVC_N00(NFLAG_32(res));
+}
+
+static void __attribute__((noinline, unused)) mac030_move8_d_slow(uint ea)
+{
+	uint res = m68ki_read_8(ea);
+	uint *r_dst = &DX;
+	*r_dst = MASK_OUT_BELOW_8(*r_dst) | res;
+	FLAG_Z = res;
+	M68K_SET_NVC_N00(NFLAG_8(res));
+}
+
+static void __attribute__((noinline, unused)) mac030_move16_d_slow(uint ea)
+{
+	uint res = m68ki_read_16(ea);
+	uint *r_dst = &DX;
+	*r_dst = MASK_OUT_BELOW_16(*r_dst) | res;
+	FLAG_Z = res;
+	M68K_SET_NVC_N00(NFLAG_16(res));
+}
+
+static void __attribute__((noinline, unused)) mac030_movea32_slow(uint ea)
+{
+	AX = m68ki_read_32(ea);
+}
+
+static void __attribute__((noinline, unused)) mac030_move8_w_slow(uint ea, uint res)
+{
+	m68ki_write_8(ea, res);
+	FLAG_Z = res;
+	M68K_SET_NVC_N00(NFLAG_8(res));
+}
+
+static void __attribute__((noinline, unused)) mac030_move32_w_slow(uint ea, uint res)
+{
+	m68ki_write_32(ea, res);
+	FLAG_Z = res;
+	M68K_SET_NVC_N00(NFLAG_32(res));
+}
+
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+static inline __attribute__((always_inline)) void mac030_move32_fast(uint src, uint dst)
+{
+	if (__builtin_expect(src <= MAC030_RAM_SZ - 4u, 1))
+	{
+		uint32 raw;
+		memcpy(&raw, MAC030_RAM_PTR + src, 4);
+		if (__builtin_expect(dst <= MAC030_RAM_SZ - 4u, 1))
+		{
+			memcpy(MAC030_RAM_PTR + dst, &raw, 4);
+			FLAG_Z = raw;
+			M68K_SET_NVC_N00(raw);
+			return;
+		}
+		uint32 fboff = dst - MEMMAP_FB_MAC;
+		if (__builtin_expect(fboff <= MEMMAP_FB_SIZE - 4u, 1))
+		{
+			memcpy(memmap.fb + fboff, &raw, 4);
+			FLAG_Z = raw;
+			M68K_SET_NVC_N00(raw);
+			return;
+		}
+	}
+	mac030_move32_slow(src, dst);
+}
+
+static inline __attribute__((always_inline)) void mac030_or32_mem_fast(uint ea, uint val)
+{
+	uint32 raw_val = __builtin_bswap32(val);
+	if (__builtin_expect(ea <= MAC030_RAM_SZ - 4u, 1))
+	{
+		uint32 raw;
+		memcpy(&raw, MAC030_RAM_PTR + ea, 4);
+		raw |= raw_val;
+		memcpy(MAC030_RAM_PTR + ea, &raw, 4);
+		FLAG_Z = raw;
+		M68K_SET_NVC_N00(raw);
+		return;
+	}
+	uint32 fboff = ea - MEMMAP_FB_MAC;
+	if (__builtin_expect(fboff <= MEMMAP_FB_SIZE - 4u, 1))
+	{
+		uint32 raw;
+		memcpy(&raw, memmap.fb + fboff, 4);
+		raw |= raw_val;
+		memcpy(memmap.fb + fboff, &raw, 4);
+		FLAG_Z = raw;
+		M68K_SET_NVC_N00(raw);
+		return;
+	}
+	mac030_or32_mem_slow(ea, val);
+}
+#endif
+
+static inline __attribute__((always_inline)) void mac030_move8_w_fast(uint ea, uint res)
+{
+	if (__builtin_expect(ea < MAC030_RAM_SZ, 1))
+	{
+		MAC030_RAM_PTR[ea] = (unsigned char)res;
+		FLAG_Z = res;
+		M68K_SET_NVC_N00(NFLAG_8(res));
+		return;
+	}
+	uint32 fboff = ea - MEMMAP_FB_MAC;
+	if (__builtin_expect(fboff < MEMMAP_FB_SIZE, 1))
+	{
+		memmap.fb[fboff] = (unsigned char)res;
+		FLAG_Z = res;
+		M68K_SET_NVC_N00(NFLAG_8(res));
+		return;
+	}
+	mac030_move8_w_slow(ea, res);
+}
+
+static inline __attribute__((always_inline)) void mac030_move32_w_fast(uint ea, uint res)
+{
+	if (__builtin_expect(ea <= MAC030_RAM_SZ - 4u, 1))
+	{
+		mac030_st32(MAC030_RAM_PTR + ea, res);
+		FLAG_Z = res;
+		M68K_SET_NVC_N00(NFLAG_32(res));
+		return;
+	}
+	uint32 fboff = ea - MEMMAP_FB_MAC;
+	if (__builtin_expect(fboff <= MEMMAP_FB_SIZE - 4u, 1))
+	{
+		mac030_st32(memmap.fb + fboff, res);
+		FLAG_Z = res;
+		M68K_SET_NVC_N00(NFLAG_32(res));
+		return;
+	}
+	mac030_move32_w_slow(ea, res);
+}
+
 extern int mac030_atrap_ok;
+extern int mac030_rom_blit_ok;
+extern int mac030_rom_blit_unaligned_ok;
+extern void mac030_copy32_sram(unsigned char *dst, const unsigned char *src, uint32 n_bytes);
+extern int mac030_sane_fp68k(uint32_t sp, uint32_t *new_sp, int *ccr_out);
+
+static inline const unsigned char *mac030_blit_src_ptr(uint32 addr, uint32 len)
+{
+	if (addr <= MAC030_RAM_SZ && len <= MAC030_RAM_SZ - addr)
+		return MAC030_RAM_PTR + addr;
+	uint32 romoff = addr - MAC030_RAM_SZ;
+	if (romoff <= MAC030_ROM_SZ && len <= MAC030_ROM_SZ - romoff)
+		return MAC030_ROM_PTR + romoff;
+	uint32 fboff = addr - MEMMAP_FB_MAC;
+	if (fboff <= MEMMAP_FB_SIZE && len <= MEMMAP_FB_SIZE - fboff)
+		return memmap.fb + fboff;
+	return NULL;
+}
+
+static inline unsigned char *mac030_blit_dst_ptr(uint32 addr, uint32 len)
+{
+	if (addr <= MAC030_RAM_SZ && len <= MAC030_RAM_SZ - addr)
+		return MAC030_RAM_PTR + addr;
+	uint32 fboff = addr - MEMMAP_FB_MAC;
+	if (fboff <= MEMMAP_FB_SIZE && len <= MEMMAP_FB_SIZE - fboff)
+		return memmap.fb + fboff;
+	return NULL;
+}
+
+/* Native fast path for QuickDraw's aligned 32-bit srcCopy Duff's-device loop
+ * in the Mac IIsi ROM (+0x2cdd0..+0x2ce0b, verified by FNV-1a at init).
+ * Called from JMP (An) when PC == ROM+0x2cdd2. */
+static int __attribute__((noinline, unused)) mac030_rom_blit(uint ea)
+{
+	const uint32 loop_start = MAC030_RAM_SZ + 0x2cdd2u;
+	const uint32 loop_dbra  = MAC030_RAM_SZ + 0x2cdf2u;
+	if (ea < loop_start || ea > loop_dbra || (ea & 1u))
+		return 0;
+
+	uint32 first_longs = (loop_dbra - ea) >> 1;
+	uint32 d0_w = REG_D[0] & 0xffffu;
+	uint32 n_longs = first_longs + (d0_w << 4);
+	if (n_longs == 0)
+		return 0;
+	uint32 n_bytes = n_longs << 2;
+
+	uint32 src0 = REG_A[4];
+	uint32 dst0 = REG_A[5];
+	const unsigned char *s0 = mac030_blit_src_ptr(src0, n_bytes);
+	unsigned char *d0 = mac030_blit_dst_ptr(dst0, n_bytes);
+	if (!s0 || !d0)
+		return 0;
+
+	/* Multi-row fast path when there are no partial left/right edge masks */
+	if (REG_D[2] == 0 && REG_D[3] == 0 && d0_w == (REG_D[6] & 0xffffu)) {
+		uint32 rows = (REG_D[7] & 0xffffu) + 1u;
+		sint32 src_bump = (sint32)(sint16)REG_A[2];
+		sint32 dst_bump = (sint32)(sint16)REG_A[3];
+		int64_t src_stride = (int64_t)n_bytes + (int64_t)src_bump;
+		int64_t dst_stride = (int64_t)n_bytes + (int64_t)dst_bump;
+		int64_t src_last = (int64_t)src0 + (int64_t)(rows - 1u) * src_stride;
+		int64_t dst_last = (int64_t)dst0 + (int64_t)(rows - 1u) * dst_stride;
+		if (src_last >= 0 && src_last <= 0xffffffffLL &&
+		    dst_last >= 0 && dst_last <= 0xffffffffLL) {
+			const unsigned char *s_last = mac030_blit_src_ptr((uint32)src_last, n_bytes);
+			unsigned char *d_last = mac030_blit_dst_ptr((uint32)dst_last, n_bytes);
+			if (s_last && d_last &&
+			    (intptr_t)(s_last - s0) == (intptr_t)(src_last - (int64_t)src0) &&
+			    (intptr_t)(d_last - d0) == (intptr_t)(dst_last - (int64_t)dst0)) {
+				const unsigned char *s_lo = s0 < s_last ? s0 : s_last;
+				const unsigned char *s_hi = (s0 > s_last ? s0 : s_last) + n_bytes;
+				const unsigned char *d_lo = d0 < d_last ? d0 : d_last;
+				const unsigned char *d_hi = (d0 > d_last ? d0 : d_last) + n_bytes;
+				if ((uintptr_t)d_hi <= (uintptr_t)s_lo || (uintptr_t)s_hi <= (uintptr_t)d_lo) {
+					if (src_bump == 0 && dst_bump == 0) {
+						mac030_copy32_sram(d0, s0, n_bytes * rows);
+					} else {
+						const unsigned char *sp = s0;
+						unsigned char *dp = d0;
+						for (uint32 r = 0; r < rows; r++) {
+							mac030_copy32_sram(dp, sp, n_bytes);
+							sp += src_stride;
+							dp += dst_stride;
+						}
+					}
+					REG_A[4] = (uint32)((int64_t)src0 + (int64_t)rows * src_stride);
+					REG_A[5] = (uint32)((int64_t)dst0 + (int64_t)rows * dst_stride);
+					REG_D[0] = (REG_D[0] & 0xffff0000u) | 0xffffu;
+					REG_D[1] = 0;
+					REG_D[7] = (REG_D[7] & 0xffff0000u) | 0xffffu;
+					FLAG_Z = ZFLAG_SET;
+					M68K_SET_NVC_000();
+					m68ki_jump(MAC030_RAM_SZ + 0x2ce0cu);
+					return 1;
+				}
+			}
+		}
+	}
+
+	/* Single-row fast path (masked edges or overlapping multi-row blits):
+	 * reject forward intra-row overlap to match 68k move.l (A4)+,(A5)+ exactly */
+	if ((uintptr_t)d0 > (uintptr_t)s0 && (uintptr_t)(d0 - s0) < n_bytes)
+		return 0;
+
+	if ((uintptr_t)(d0 + n_bytes) <= (uintptr_t)s0 || (uintptr_t)(s0 + n_bytes) <= (uintptr_t)d0)
+		mac030_copy32_sram(d0, s0, n_bytes);
+	else
+		memmove(d0, s0, n_bytes);
+	uint32 last = mac030_be32(d0 + n_bytes - 4u);
+	FLAG_Z = last;
+	M68K_SET_NVC_N00(NFLAG_32(last));
+	REG_A[4] = src0 + n_bytes;
+	REG_A[5] = dst0 + n_bytes;
+	REG_D[0] = (REG_D[0] & 0xffff0000u) | 0xffffu;
+	m68ki_jump(MAC030_RAM_SZ + 0x2cdf6u);
+	return 1;
+}
+
+/* Native fast path for QuickDraw's unaligned srcCopy/notSrcCopy loop
+ * in the Mac IIsi ROM (+0x2ce10..+0x2ce2f, verified by FNV-1a at init).
+ * Called from BFEXTU (An){...} when PC == ROM+0x2ce14. */
+static int __attribute__((noinline, unused)) mac030_rom_blit_unaligned(void)
+{
+	sint16 d2_s = (sint16)(REG_D[2] & 0xffffu);
+	if (d2_s < 0)
+		return 0;
+	uint32 count = (uint32)d2_s + 1u;
+	sint32 step = (sint32)(sint16)REG_A[0];
+	sint32 bit_off = (sint32)REG_D[6];
+	sint32 byte_off = (bit_off >= 0) ? (bit_off >> 3) : -(((-bit_off) + 7) >> 3);
+	uint32 shift = (uint32)(bit_off - (byte_off << 3));
+	uint32 rd_len = (shift == 0) ? 4u : 5u;
+
+	int64_t src0 = (int64_t)REG_A[4] + (int64_t)byte_off;
+	int64_t src_last = src0 + (int64_t)(count - 1u) * (int64_t)step;
+	int64_t dst0 = (int64_t)REG_A[5];
+	int64_t dst_last = dst0 + (int64_t)(count - 1u) * (int64_t)step;
+	if (src0 < 0 || src0 > 0xffffffffLL || src_last < 0 || src_last > 0xffffffffLL ||
+	    dst0 < 0 || dst0 > 0xffffffffLL || dst_last < 0 || dst_last > 0xffffffffLL)
+		return 0;
+
+	const unsigned char *s0 = mac030_blit_src_ptr((uint32)src0, rd_len);
+	const unsigned char *s_last = mac030_blit_src_ptr((uint32)src_last, rd_len);
+	unsigned char *d0 = mac030_blit_dst_ptr((uint32)dst0, 4u);
+	unsigned char *d_last = mac030_blit_dst_ptr((uint32)dst_last, 4u);
+	if (!s0 || !s_last || !d0 || !d_last ||
+	    (intptr_t)(s_last - s0) != (intptr_t)(src_last - src0) ||
+	    (intptr_t)(d_last - d0) != (intptr_t)(dst_last - dst0))
+		return 0;
+
+	uint32 mask = REG_D[1];
+	uint32 right_mask = REG_D[5];
+	uint32 inv = REG_D[7];
+	uint32 last_d0 = REG_D[0];
+	const unsigned char *sp = s0;
+	unsigned char *dp = d0;
+
+	if (shift == 0 && inv == 0 && step == 4 && count >= 3u) {
+		uint32 total_bytes = count << 2;
+		if ((uintptr_t)(dp + total_bytes) <= (uintptr_t)sp ||
+		    (uintptr_t)(sp + total_bytes) <= (uintptr_t)dp) {
+			uint32 v0 = mac030_be32(sp);
+			if (mask != 0xffffffffu)
+				v0 = (v0 & mask) | (mac030_be32(dp) & ~mask);
+			mac030_st32(dp, v0);
+			mac030_copy32_sram(dp + 4, sp + 4, (count - 2u) << 2);
+			uint32 end_off = (count - 1u) << 2;
+			uint32 vr = mac030_be32(sp + end_off);
+			if (right_mask != 0xffffffffu)
+				vr = (vr & right_mask) | (mac030_be32(dp + end_off) & ~right_mask);
+			mac030_st32(dp + end_off, vr);
+			last_d0 = vr;
+			goto done;
+		}
+	}
+
+	for (uint32 i = 0; i < count; i++) {
+		uint32 m = (i == 0) ? mask : ((i == count - 1u) ? right_mask : 0xffffffffu);
+		uint32 v = (shift == 0) ? mac030_be32(sp)
+					: ((mac030_be32(sp) << shift) | (sp[4] >> (8u - shift)));
+		v ^= inv;
+		if (m != 0xffffffffu)
+			v = (v & m) | (mac030_be32(dp) & ~m);
+		mac030_st32(dp, v);
+		last_d0 = v;
+		sp += step;
+		dp += step;
+	}
+
+done:
+	REG_A[4] = (uint32)((int64_t)REG_A[4] + (int64_t)count * (int64_t)step);
+	REG_A[5] = (uint32)((int64_t)REG_A[5] + (int64_t)count * (int64_t)step);
+	REG_D[0] = last_d0;
+	REG_D[1] = 0xffffffffu;
+	REG_D[2] = (REG_D[2] & 0xffff0000u) | 0xffffu;
+	FLAG_N = NFLAG_SET;
+	FLAG_Z = 0xffffu;
+	FLAG_V = VFLAG_CLEAR;
+	FLAG_C = CFLAG_SET;
+	FLAG_X = XFLAG_SET;
+	m68ki_jump(MAC030_RAM_SZ + 0x2ce2eu);
+	return 1;
+}
+
+static inline int mac030_sane_target_ok(uint target)
+{
+	/* Unpatched ROM _FP68K (System 7.1 / ROM directly) */
+	if (target - MAC030_RAM_SZ < MAC030_ROM_SZ)
+		return 1;
+	/* System 7.5 wrapper: intercepts only op 0x0b (FOB2D) and jumps to ROM */
+	if (target <= MAC030_RAM_SZ - 24u) {
+		const unsigned char *p = MAC030_RAM_PTR + target;
+		if (mac030_be32(p) == 0x2f00701fu &&
+		    mac030_be32(p + 4) == 0xc06f0008u &&
+		    mac030_be32(p + 8) == 0x0c00000bu &&
+		    mac030_be16(p + 18) == 0x4ef9u &&
+		    mac030_be32(p + 20) - MAC030_RAM_SZ < MAC030_ROM_SZ)
+			return 1;
+	}
+	return 0;
+}
 
 /* Native fast path for the Mac IIsi ROM's A-line trap dispatcher (+0x99b0),
- * plus native _BlockMove/_BlockMoveData (OS trap 0x2E).  Checks vector 0x28
- * on every trap so early boot or patched dispatchers (e.g. MacsBug) fall
+ * native SANE _FP68K (0xA9EB), and native _BlockMove/_BlockMoveData (0x2E).
+ * Checks vector 0x28 on every trap so early boot or patched dispatchers fall
  * back to the normal 68k exception path. */
 static inline int mac030_dispatch_atrap(uint op)
 {
@@ -2146,6 +2523,21 @@ static inline int mac030_dispatch_atrap(uint op)
 	if (op & 0x0800u) {
 		/* Toolbox trap (0xA800..0xAFFF): table at 0x0E00, 1024 entries */
 		uint target = mac030_be32(MAC030_RAM_PTR + 0x0e00u + ((op & 0x03ffu) << 2));
+		if (__builtin_expect(op == 0xa9ebu && mac030_sane_target_ok(target), 0)) {
+			uint32_t new_sp;
+			int ccr = -1;
+			if (mac030_sane_fp68k(REG_SP, &new_sp, &ccr)) {
+				REG_SP = new_sp;
+				if (ccr >= 0) {
+					FLAG_X = (ccr & 0x10) ? XFLAG_SET : XFLAG_CLEAR;
+					FLAG_N = (ccr & 0x08) ? NFLAG_SET : NFLAG_CLEAR;
+					FLAG_Z = (ccr & 0x04) ? ZFLAG_SET : ZFLAG_CLEAR;
+					FLAG_V = (ccr & 0x02) ? VFLAG_SET : VFLAG_CLEAR;
+					FLAG_C = (ccr & 0x01) ? CFLAG_SET : CFLAG_CLEAR;
+				}
+				return 1;
+			}
+		}
 		if (!(op & 0x0400u)) {
 			/* No auto-pop: push return PC (PPC + 2 == REG_PC) */
 			uint sp = REG_SP - 4u;

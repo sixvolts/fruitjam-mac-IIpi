@@ -32,6 +32,7 @@
 #include "rsrc_patches.h"
 #include "dott_blit.h"
 #include "dott_mix.h"
+#include "wc2_blit.h"
 
 #if ENABLE_MON
 #include "mon.h"
@@ -206,6 +207,102 @@ void DottReport(void)
 }
 
 /*
+ *  Warcraft II v1.22 (CODE 19, 14,060 bytes): native tile/viewport/fog blitters.
+ *  Each routine starts with a 4-byte instruction replaced with EMUL_OP + NOP;
+ *  if the native routine declines, Wc2BlitOp emulates that instruction and
+ *  continues into the 68k body.
+ */
+static const uint16 wc2_offset[M68K_EMUL_OP_WC2_COUNT] = {
+	0x001a,	// rect copy (A5 globals)
+	0x00cc,	// transparent-0 sprite copy
+	0x0214,	// 256KB circular tile-cache viewport copy
+	0x06ac,	// 32x32 solid 0xff tile fill
+	0x06dc,	// 32x32 transparent-0 tile blit
+	0x0924,	// 32x32 checkerboard fog-of-war dither
+};
+
+static void patch_wc2(uint8 *p, uint32 size)
+{
+	if (size < 14060 || size > 14060 + 16)
+		return;
+	if (fnv1a(p, 0x001a, 0x010c) != 0x42542790u ||
+	    fnv1a(p, 0x0214, 0x0320) != 0x3aa7a4e1u ||
+	    fnv1a(p, 0x06ac, 0x097e) != 0x6b3cee2bu)
+		return;
+	for (int i = 0; i < M68K_EMUL_OP_WC2_COUNT; i++) {
+		uint16 *p16 = (uint16 *)(p + wc2_offset[i]);
+		p16[0] = htons(M68K_EMUL_OP_WC2_BLIT + i);
+		p16[1] = htons(M68K_NOP);
+		FlushCodeCache(p16, 4);
+	}
+	fprintf(stderr, "wc2: patched %d routines in CODE 19\n", M68K_EMUL_OP_WC2_COUNT);
+}
+
+bool Wc2BlitOp(M68kRegisters *r, int i)
+{
+	uint32 sp = r->a[7];
+	uint32 a5 = r->a[5];
+	switch (i) {
+	case 0:	// 0x001a: link a6,#0
+		if (wc2_rect_copy(ReadMacInt32(a5 + 0x3456), ReadMacInt32(a5 + 0x345a),
+				  ReadMacInt32(a5 + 0x3446), ReadMacInt32(a5 + 0x344a),
+				  (int32)ReadMacInt32(a5 + 0x344e), (int32)ReadMacInt32(a5 + 0x3452)))
+			return true;
+		WriteMacInt32(sp - 4, r->a[6]);
+		r->a[6] = sp - 4;
+		r->a[7] = sp - 4;
+		return false;
+	case 1:	// 0x00cc: movem.l d5-d7/a4,-(sp)
+		if (wc2_masked_copy(ReadMacInt32(sp + 0x14), ReadMacInt32(sp + 0x18),
+				    ReadMacInt32(sp + 0x04), ReadMacInt32(sp + 0x08),
+				    (int32)ReadMacInt32(sp + 0x0c), (int32)ReadMacInt32(sp + 0x10)))
+			return true;
+		sp -= 16;
+		WriteMacInt32(sp + 0,  r->d[5]);
+		WriteMacInt32(sp + 4,  r->d[6]);
+		WriteMacInt32(sp + 8,  r->d[7]);
+		WriteMacInt32(sp + 12, r->a[4]);
+		r->a[7] = sp;
+		return false;
+	case 2:	// 0x0214: movem.l d4-d7/a4,-(sp)
+		if (wc2_viewport_copy(ReadMacInt32(sp + 0x04), ReadMacInt32(sp + 0x08),
+				      ReadMacInt32(sp + 0x0c), ReadMacInt32(sp + 0x10),
+				      ReadMacInt16(sp + 0x14))) {
+			WriteMacInt16(sp + 0x14, 0);
+			return true;
+		}
+		sp -= 20;
+		WriteMacInt32(sp + 0,  r->d[4]);
+		WriteMacInt32(sp + 4,  r->d[5]);
+		WriteMacInt32(sp + 8,  r->d[6]);
+		WriteMacInt32(sp + 12, r->d[7]);
+		WriteMacInt32(sp + 16, r->a[4]);
+		r->a[7] = sp;
+		return false;
+	case 3:	// 0x06ac: movea.l (4,sp),a0
+		if (wc2_black_tile(ReadMacInt32(sp + 4)))
+			return true;
+		r->a[0] = ReadMacInt32(sp + 4);
+		return false;
+	case 4:	// 0x06dc: movem.l d4-d5,-(sp)
+		if (wc2_masked_tile(ReadMacInt32(a5 + 0x7036), ReadMacInt16(sp + 4),
+				    ReadMacInt32(sp + 6)))
+			return true;
+		sp -= 8;
+		WriteMacInt32(sp + 0, r->d[4]);
+		WriteMacInt32(sp + 4, r->d[5]);
+		r->a[7] = sp;
+		return false;
+	case 5:	// 0x0924: movea.l (4,sp),a0
+		if (wc2_fog_tile(ReadMacInt32(sp + 4)))
+			return true;
+		r->a[0] = ReadMacInt32(sp + 4);
+		return false;
+	}
+	return false;
+}
+
+/*
  *  Resource patches via vCheckLoad
  */
 
@@ -217,6 +314,8 @@ void CheckLoad(uint32 type, int16 id, uint8 *p, uint32 size)
 	
 	if (type == FOURCC('C','O','D','E') && id == 1)
 		patch_dott(p, size);
+	if (type == FOURCC('C','O','D','E') && id == 19)
+		patch_wc2(p, size);
 
 	if (type == FOURCC('b','o','o','t') && id == 3) {
 		D(bug(" boot 3 found\n"));
