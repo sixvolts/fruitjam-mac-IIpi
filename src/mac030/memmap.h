@@ -24,7 +24,7 @@ extern "C" {
 
 #define MEMMAP_ROM_WINDOW   0x100000u
 #define MEMMAP_SCRATCH_WINDOW 0x10000u	/* Mac addresses reserved */
-#define MEMMAP_SCRATCH_SIZE   0x4000u	/* backed, centered in the window */
+#define MEMMAP_SCRATCH_SIZE   0x1000u	/* backed (4KB), centered in the window */
 #define MEMMAP_FB_MAC       0xA0000000u
 #define MEMMAP_FB_SIZE 307200u
 #define MEMMAP_NONE         0xFFFFFFFFu
@@ -52,7 +52,7 @@ int      mac030_blockmove(uint32_t src, uint32_t dst, int32_t count);
 static inline uint8_t *memmap_fb_ptr(uint32_t mac, uint32_t len)
 {
 	uint32_t off = mac - MEMMAP_FB_MAC;
-	return off <= MEMMAP_FB_SIZE - len ? memmap.fb + off : NULL;
+	return len <= MEMMAP_FB_SIZE && off <= MEMMAP_FB_SIZE - len ? memmap.fb + off : NULL;
 }
 
 #ifdef __cplusplus

@@ -21,10 +21,12 @@ bool mac030_rom_writable = true;
 
 bool mac030_rom_write(uint32 offset, const uint8 *src, uint32 n)
 {
+	if (offset > ROMSize || n > ROMSize - offset)
+		return false;
 	if (memcmp(ROMBaseHost + offset, src, n) == 0)
 		return false;
 	if (!mac030_rom_writable) {
-		printf("mac030: warning: video driver wanted to change the ROM at %06x; ignored\n", offset);
+		printf("mac030: warning: video driver wanted to change the ROM at %06x; ignored\n", (unsigned)offset);
 		return false;
 	}
 	memcpy(ROMBaseHost + offset, src, n);

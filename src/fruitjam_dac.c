@@ -8,30 +8,36 @@
 
 #define I2C_ADDR 0x18
 
+static bool dac_i2c_ok = true;
+
 static void writeRegister(uint8_t reg, uint8_t value) {
-  char buf[2];
-  buf[0] = reg;
-  buf[1] = value;
+  if (!dac_i2c_ok)
+    return;
+  uint8_t buf[2] = { reg, value };
   int res = i2c_write_timeout_us(i2c0, I2C_ADDR, buf, sizeof(buf), /* nostop */ false, 1000);
   if (res != 2) {
-printf("res=%d\n", res);
-    panic("i2c_write_timeout failed: res=%d\n", res);
+    printf("fruitjam_dac: i2c write reg 0x%02x failed (res=%d)\n", reg, res);
+    dac_i2c_ok = false;
   }
 }
 
 static uint8_t readRegister(uint8_t reg) {
-  char buf[1];
-  buf[0] = reg;
+  if (!dac_i2c_ok)
+    return 0;
+  uint8_t buf[1] = { reg };
   int res = i2c_write_timeout_us(i2c0, I2C_ADDR, buf, sizeof(buf), /* nostop */ true, 1000);
   if (res != 1) {
-    panic("i2c_write_timeout failed: res=%d\n", res);
+    printf("fruitjam_dac: i2c write-addr reg 0x%02x failed (res=%d)\n", reg, res);
+    dac_i2c_ok = false;
+    return 0;
   }
   res = i2c_read_timeout_us(i2c0, I2C_ADDR, buf, sizeof(buf), /* nostop */ false, 1000);
   if (res != 1) {
-    panic("i2c_read_timeout failed: res=%d\n", res);
+    printf("fruitjam_dac: i2c read reg 0x%02x failed (res=%d)\n", reg, res);
+    dac_i2c_ok = false;
+    return 0;
   }
-  uint8_t value = buf[0];
-  return value;
+  return buf[0];
 }
 
 static void modifyRegister(uint8_t reg, uint8_t mask, uint8_t value) {
@@ -45,62 +51,64 @@ static void setPage(uint8_t page) {
 }
 
 
-static void Wire_begin() {
+static void Wire_begin(void) {
     i2c_init(i2c0, 100000);
     gpio_set_function(20, GPIO_FUNC_I2C);
     gpio_set_function(21, GPIO_FUNC_I2C);
 }
 
 
-void fruitjam_dac_init(void)
+bool fruitjam_dac_init(void)
 {
+  dac_i2c_ok = true;
   gpio_init(22);
   gpio_set_dir(22, true);
-  gpio_put(22, true); // allow i2s to come out of reset
+  gpio_put(22, false);
+  sleep_ms(2);
+  gpio_put(22, true); // bring DAC out of hardware reset
 
   Wire_begin();
-  sleep_ms(1000);
-  
+  sleep_ms(5);
+
   printf("initialize codec\n");
 
   // Reset codec
+  setPage(0);
   writeRegister(0x01, 0x01);
+  if (!dac_i2c_ok)
+    return false;
   sleep_ms(10);
 
-  // Interface Control
+  // Interface Control (I2S, 16-bit)
   modifyRegister(0x1B, 0xC0, 0x00);
   modifyRegister(0x1B, 0x30, 0x00);
 
-  // Clock MUX and PLL settings
-  modifyRegister(0x04, 0x03, 0x03);
-  modifyRegister(0x04, 0x0C, 0x04);
-  
-  writeRegister(0x06, 0x20); // PLL J
+  // Clock MUX and PLL settings for 22,050 Hz (BCLK = 705.6 kHz):
+  // P=1, R=4, J=32, D=0 -> PLL_CLK = 90.3168 MHz (within 80-110 MHz spec)
+  // NDAC=16, MDAC=2, DOSR=128 -> DAC_FS = 90.3168 MHz / (16 * 2 * 128) = 22,050 Hz
+  modifyRegister(0x04, 0x03, 0x03); // CODEC_CLKIN = PLL_CLK
+  modifyRegister(0x04, 0x0C, 0x04); // PLL_CLKIN = BCLK
+
+  writeRegister(0x06, 0x20); // PLL J = 32
   writeRegister(0x08, 0x00); // PLL D LSB
   writeRegister(0x07, 0x00); // PLL D MSB
-  
-  modifyRegister(0x05, 0x0F, 0x02); // PLL P/R
-  modifyRegister(0x05, 0x70, 0x10);
 
-  // DAC/ADC Config
-  modifyRegister(0x0B, 0x7F, 0x08); // NDAC
-  modifyRegister(0x0B, 0x80, 0x80);
-  
-  modifyRegister(0x0C, 0x7F, 0x02); // MDAC
-  modifyRegister(0x0C, 0x80, 0x80);
-  
-  modifyRegister(0x12, 0x7F, 0x08); // NADC
-  modifyRegister(0x12, 0x80, 0x80);
-  
-  modifyRegister(0x13, 0x7F, 0x02); // MADC
-  modifyRegister(0x13, 0x80, 0x80);
+  modifyRegister(0x05, 0x0F, 0x04); // PLL R = 4
+  modifyRegister(0x05, 0x70, 0x10); // PLL P = 1
+
+  // DAC Clock Dividers (DAC3100 has no ADC, so NADC/MADC are omitted)
+  modifyRegister(0x0B, 0x7F, 0x10); // NDAC = 16
+  modifyRegister(0x0B, 0x80, 0x80); // NDAC power up
+
+  modifyRegister(0x0C, 0x7F, 0x02); // MDAC = 2
+  modifyRegister(0x0C, 0x80, 0x80); // MDAC power up
 
   // PLL Power Up
   modifyRegister(0x05, 0x80, 0x80);
 
   // Headset and GPIO Config
   setPage(1);
-  modifyRegister(0x2e, 0xFF, 0x0b); 
+  modifyRegister(0x2e, 0xFF, 0x0b);
   setPage(0);
   modifyRegister(0x43, 0x80, 0x80); // Headset Detect
   modifyRegister(0x30, 0x80, 0x80); // INT1 Control
@@ -130,7 +138,7 @@ void fruitjam_dac_init(void)
 
   writeRegister(0x24, 50);  // Left Analog HP, -26 dB
   writeRegister(0x25, 50);  // Right Analog HP, -26 dB
-  
+
   modifyRegister(0x28, 0x78, 0x00); // HP Left Gain, 0 db
   modifyRegister(0x29, 0x78, 0x00); // HP Right Gain, 0 db
 
@@ -143,11 +151,16 @@ void fruitjam_dac_init(void)
   // Return to page 0
   setPage(0);
 
+  if (!dac_i2c_ok)
+    return false;
   printf("Audio I2C Initialization complete!\n");
+  return true;
 }
 
 void fruitjam_dac_outputs(bool on)
 {
+  if (!dac_i2c_ok)
+    return;
   setPage(1);
   if (on) {
     modifyRegister(0x28, 0x04, 0x04); // HP Left not muted
@@ -158,4 +171,5 @@ void fruitjam_dac_outputs(bool on)
     modifyRegister(0x29, 0x04, 0x0); // HP Right muted
     modifyRegister(0x2A, 0x04, 0x0); // Speaker muted
   }
+  setPage(0);
 }

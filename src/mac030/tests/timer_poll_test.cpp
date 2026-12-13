@@ -95,6 +95,7 @@ int main(void)
 	/* RmvTime on a task already past its deadline (its interrupt hasn't run):
 	 * the remaining time written to tmCount is 0, as on the desktop */
 	reprime_task = 0;
+	RmvTime(TASK_C);
 	enum { TASK_D = 0x1300 };
 	install(TASK_D);
 	fake_now = 400000;
@@ -102,5 +103,30 @@ int main(void)
 	fake_now = 401500;		/* 500 us overdue, not polled */
 	RmvTime(TASK_D);
 	CHECK(ReadMacInt32(TASK_D + 10) == 0);
+
+	/* Extended Time Manager: RmvTime saves remaining negative microseconds as
+	 * 32-bit int32 in tmCount; re-priming with PrimeTime(tm, 0) must read all
+	 * 32 bits (not unsigned 16-bit high word 0xFFFF -> +65.5 s!) */
+	enum { TASK_E = 0x1400 };
+	memset(ram + TASK_E, 0, 32);
+	WriteMacInt32(TASK_E + 6, 0x4000);
+	InsTime(TASK_E, 0xA458);	/* InsXTime (bit 10 set -> qType bit 14) */
+	fake_now = 500000;
+	PrimeTime(TASK_E, -1000);	/* due 501000 */
+	fake_now = 500400;		/* 600 us remaining */
+	RmvTime(TASK_E);
+	CHECK((int32)ReadMacInt32(TASK_E + 10) == -600);
+	InsTime(TASK_E, 0xA458);
+	nran = 0;
+	PrimeTime(TASK_E, 0);		/* resume remaining -600 us from now (500400 -> 501000) */
+	CHECK(!poll_at(500999));
+	CHECK(poll_at(501000));
+	CHECK(nran == 1 && ran[0] == TASK_E);
+
+	/* TimerReset clears pending deadlines so TimerPollDue doesn't fire spuriously */
+	fake_now = 600000;
+	PrimeTime(TASK_E, 10);
+	TimerReset();
+	CHECK(!TimerPollDue(700000));
 	return CHECK_DONE("timer_poll_test");
 }

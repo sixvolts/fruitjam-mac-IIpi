@@ -46,7 +46,17 @@ static bool inside_git_tree(const std::string &out_base)
 	std::string dir = out_base;
 	size_t slash = dir.rfind('/');
 	dir = slash == std::string::npos ? "." : dir.substr(0, slash ? slash : 1);
-	std::string cmd = "git -C '" + dir + "' rev-parse --is-inside-work-tree >/dev/null 2>&1";
+	std::string qdir;
+	qdir.reserve(dir.size() + 2);
+	qdir.push_back('\'');
+	for (char c : dir) {
+		if (c == '\'')
+			qdir += "'\\''";
+		else
+			qdir.push_back(c);
+	}
+	qdir.push_back('\'');
+	std::string cmd = "git -C " + qdir + " rev-parse --is-inside-work-tree >/dev/null 2>&1";
 	return system(cmd.c_str()) == 0;
 }
 

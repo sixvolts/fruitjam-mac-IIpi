@@ -257,8 +257,8 @@ struct user_string_def {
 	const char *str;
 };
 
-extern user_string_def common_strings[];
-extern user_string_def platform_strings[];
+extern const user_string_def common_strings[];
+extern const user_string_def platform_strings[];
 
 // Fetch pointer to string, given the string number
 extern const char *GetString(int num);

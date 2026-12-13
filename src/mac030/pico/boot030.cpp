@@ -31,6 +31,9 @@ bool mac030_boot(uint8_t *ram, uint32_t ram_size, const rom030_header_t *hdr, co
 		printf("mac030: memory map differs from the accessors' constants (m68kconf.h)\n");
 		return false;
 	}
+	// Clear Mac low memory (including WarmStart 'WLSC' at 0x0CFC) so a
+	// warm watchdog_reboot never triggers premature interrupts during boot
+	memset(ram, 0, 0x10000);
 	memmap_t m = { ram, (uint8_t *)rom, scratch, mac030_video_fb(), ram_size, ROM030_ROM_SIZE };
 	memmap_init(&m);
 	RAMBaseHost = ram;
@@ -53,11 +56,12 @@ bool mac030_boot(uint8_t *ram, uint32_t ram_size, const rom030_header_t *hdr, co
 		return false;
 
 	uint32_t n = optable_pack(&mac030_optable, flat, mac030_opblocks, OPTABLE_MAX_BLOCKS);
+	memset(flat, 0, 0x10000 * sizeof(m68k_handler_t));
 	if (!n) {
 		printf("mac030: opcode table does not fit in %u blocks\n", OPTABLE_MAX_BLOCKS);
 		return false;
 	}
-	printf("mac030: opcode table packed into %u blocks (%u bytes of SRAM)\n", n,
+	printf("mac030: opcode table packed into %u blocks (%u bytes of SRAM)\n", (unsigned)n,
 	       (unsigned)(n * 32 * sizeof(m68k_handler_t) + sizeof mac030_optable.map));
 	return true;
 }

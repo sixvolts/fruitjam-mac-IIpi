@@ -56,7 +56,7 @@ bool mf_list(const char *dir, void (*cb)(const char *name, void *ctx), void *ctx
 		return false;
 	struct dirent *e;
 	while ((e = readdir(d)) != NULL)
-		if (e->d_type == DT_REG || e->d_type == DT_UNKNOWN)
+		if (e->d_type == DT_REG || e->d_type == DT_LNK || e->d_type == DT_UNKNOWN)
 			cb(e->d_name, ctx);
 	closedir(d);
 	return true;

@@ -83,5 +83,11 @@ int main(void)
 	XPRAM[0x77] = 1;
 	mac030_xpram_poll();
 	CHECK(startup_changes == 1);
+
+	/* Direct SaveXPRAM (e.g. Shut Down within <1s of changing Startup Disk)
+	 * also notifies the disk driver before saving */
+	XPRAM[0x7b] = 0xc2;
+	SaveXPRAM();
+	CHECK(startup_changes == 2 && saved[0x7b] == 0xc2);
 	return CHECK_DONE("xpram_test");
 }

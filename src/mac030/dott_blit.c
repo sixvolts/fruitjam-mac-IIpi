@@ -46,7 +46,7 @@ int MAC030_FAST(dott_blit_double)(const dott_blit_args *a)
 	const uint64_t slen = (uint64_t)(h - 1) * srb + w;
 	uint8_t *d = span(dst, dlen);
 	const uint8_t *s = span(a->src, slen);
-	if (!d || !s || (s < d + dlen && d < s + slen))
+	if (!d || !s || ((uintptr_t)s < (uintptr_t)d + dlen && (uintptr_t)d < (uintptr_t)s + slen))
 		return 0;
 	for (uint32_t row = 0; row < h; row++, d += 2 * rb, s += srb) {
 		double_row(d, s, w);
@@ -91,7 +91,7 @@ int MAC030_FAST(dott_blit_masked)(const dott_masked_args *a)
 	const uint64_t dlen = (uint64_t)(h - 1) * drb + w, slen = (uint64_t)(h - 1) * srb + w;
 	uint8_t *d = span(dst, dlen);
 	const uint8_t *s = span(src, slen);
-	if (!d || !s || (s < d + dlen && d < s + slen))
+	if (!d || !s || ((uintptr_t)s < (uintptr_t)d + dlen && (uintptr_t)d < (uintptr_t)s + slen))
 		return 0;
 	const int32_t key = a->key;
 	if (key < 0 || key > 255) {	/* no byte can match: a plain copy */

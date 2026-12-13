@@ -15,7 +15,7 @@ using std::vector;
 #define MAC030_RAM_MB 8
 #endif
 
-prefs_desc platform_prefs_items[] = {
+const prefs_desc platform_prefs_items[] = {
 	{"idlewait", TYPE_BOOLEAN, false, "sleep when idle"},
 	{NULL, TYPE_END, false, NULL}
 };
@@ -27,7 +27,7 @@ prefs_desc platform_prefs_items[] = {
 static void collect(const char *name, void *ctx)
 {
 	vector<string> *names = (vector<string> *)ctx;
-	if ((mac030_is_disk(name) || mac030_is_cdrom(name)) && names->size() < 24)
+	if ((mac030_is_disk(name) || mac030_is_cdrom(name)) && names->size() < 64)
 		names->push_back(name);
 }
 

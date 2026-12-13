@@ -7,6 +7,7 @@
 #include "pico/stdlib.h"
 #include "pico/audio_i2s.h"
 #include "hardware/dma.h"
+#include "hardware/irq.h"
 #include "hardware/pio.h"
 #include "fruitjam_dac.h"
 #include "audio_board.h"
@@ -37,7 +38,10 @@ bool mac030_sound_out_ready(void)
 
 void sound030_init(void)
 {
-	fruitjam_dac_init();
+	if (!fruitjam_dac_init()) {
+		printf("mac030: DAC init failed, sound off\n");
+		return;
+	}
 
 	/* audio_i2s_setup claims the channel and state machine it is given:
 	 * find free ones (USB has DMA 2, video 0 and 1; core 1's SD card
@@ -62,6 +66,9 @@ void sound030_init(void)
 		return;
 	}
 	audio_i2s_set_enabled(true);
+	/* Keep audio DMA ISR below PIO-USB's 1 ms SOF timer (0x80) so XIP cache
+	 * misses in pico_audio_i2s's Flash callback never add USB SOF jitter. */
+	irq_set_priority(DMA_IRQ_0, 0xC0);
 	mac030_chime_init(&chime);
 	running = true;
 	printf("mac030: I2S on PIO1 SM%d, DMA %d\n", sm, dma);

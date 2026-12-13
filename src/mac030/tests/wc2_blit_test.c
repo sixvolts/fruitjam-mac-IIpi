@@ -63,6 +63,9 @@ static void test_viewport_copy(void)
 	}
 	CHECK(wc2_viewport_copy(0, ring_base, dst, 10, 4) == 0);
 	CHECK(wc2_viewport_copy(0, ring_base, sizeof ram - 10, 448, 4) == 0);
+	/* Regression: w > 0x200 (ring row stride) or src_off == ring_sz must reject cleanly */
+	CHECK(wc2_viewport_copy(0x3fd90u, ring_base + 0x3fd90u, dst, 640, 4) == 0);
+	CHECK(wc2_viewport_copy(0x40000u, ring_base + 0x40000u, dst, 448, 4) == 0);
 }
 
 static void test_tiles_and_fog(void)

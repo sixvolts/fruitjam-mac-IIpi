@@ -1006,11 +1006,21 @@ static int in_sd_write_blocks(sd_card_t *pSD, const uint8_t *buffer,
          * the beginning of the next block
          */
         sd_spi_write(pSD, SPI_STOP_TRAN);
+        if (!sd_wait_ready(pSD, SD_COMMAND_TIMEOUT)) {
+            if (status == SD_BLOCK_DEVICE_ERROR_NONE)
+                status = SD_BLOCK_DEVICE_ERROR_WRITE;
+        }
     }
     uint32_t stat = 0;
     // Some SD cards want to be deselected between every bus transaction:
     sd_spi_deselect_pulse(pSD);
-    status = sd_cmd(pSD, CMD13_SEND_STATUS, 0, false, &stat);
+    int cmd13_status = sd_cmd(pSD, CMD13_SEND_STATUS, 0, false, &stat);
+    if (status == SD_BLOCK_DEVICE_ERROR_NONE) {
+        if (cmd13_status != SD_BLOCK_DEVICE_ERROR_NONE)
+            status = cmd13_status;
+        else if (stat != 0)
+            status = SD_BLOCK_DEVICE_ERROR_WRITE;
+    }
     return status;
 }
 

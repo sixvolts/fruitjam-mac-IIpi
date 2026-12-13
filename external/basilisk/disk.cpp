@@ -144,9 +144,10 @@ static void find_hfs_partition(disk_drive_info &info)
 			continue;
 
 		// Partition map block found, Apple HFS partition?
-		if (strcmp((char *)(map + 48), "Apple_HFS") == 0) {
-			info.start_byte = (loff_t)((map[8] << 24) | (map[9] << 16) | (map[10] << 8) | map[11]) << 9;
-			info.num_blocks = (map[12] << 24) | (map[13] << 16) | (map[14] << 8) | map[15];
+		if (strncmp((char *)(map + 48), "Apple_HFS", 32) == 0) {
+			uint32 start_blk = ((uint32)map[8] << 24) | ((uint32)map[9] << 16) | ((uint32)map[10] << 8) | map[11];
+			info.start_byte = (loff_t)start_blk << 9;
+			info.num_blocks = ((uint32)map[12] << 24) | ((uint32)map[13] << 16) | ((uint32)map[14] << 8) | map[15];
 			D(bug(" HFS partition found at %d, %d blocks\n", info.start_byte, info.num_blocks));
 			break;
 		}
@@ -377,7 +378,10 @@ int16 DiskPrime(uint32 pb, uint32 dce)
 	loff_t position = ReadMacInt32(dce + dCtlPosition);
 	if (ReadMacInt16(pb + ioPosMode) & 0x100)	// 64 bit positioning
 		position = ((loff_t)ReadMacInt32(pb + ioWPosOffset) << 32) | ReadMacInt32(pb + ioWPosOffset + 4);
-	if ((length & 0x1ff) || (position & 0x1ff))
+	if ((length & 0x1ff) || (position & 0x1ff) || position < 0)
+		return paramErr;
+	uint64 part_bytes = (uint64)info->num_blocks << 9;
+	if ((uint64)position > part_bytes || length > part_bytes - (uint64)position)
 		return paramErr;
 #if MAC030
 	// mac030: the whole buffer must be Mac memory the transfer may touch

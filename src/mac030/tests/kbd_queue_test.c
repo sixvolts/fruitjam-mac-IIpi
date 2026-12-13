@@ -24,8 +24,8 @@ int main(void)
 	CHECK(kbd_queue_pop() == (0x04 | 0x8000));
 	CHECK(kbd_queue_empty());
 	kbd_report(&a, 0x02, key_ab);			/* left Shift, then B */
-	CHECK(kbd_queue_pop() == (0x05 | 0x8000));
 	CHECK(kbd_queue_pop() == (0xE1 | 0x8000));
+	CHECK(kbd_queue_pop() == (0x05 | 0x8000));
 	CHECK(kbd_queue_empty());
 
 	/* Rolling over the keyboard's limit (every slot ErrorRollOver) changes
@@ -52,6 +52,23 @@ int main(void)
 	}
 	CHECK(released == 3);				/* A, B, left Shift */
 	kbd_report(&a, 0, none);
+	CHECK(kbd_queue_empty());
+
+	/* Queue full: state only advances for events that actually fit, so keys
+	 * aren't left stuck once the queue drains */
+	kbd_report_state_t c = { 0 };
+	kbd_report(&c, 0x08, key_a);			/* Cmd + A */
+	CHECK(kbd_queue_pop() == (0xE3 | 0x8000));	/* Cmd before A */
+	CHECK(kbd_queue_pop() == (0x04 | 0x8000));
+	for (int i = 0; i < 31; i++)
+		CHECK(kbd_queue_push((uint8_t)(0x10 + i), true));
+	kbd_report(&c, 0, none);			/* release while full: must stay held */
+	CHECK(c.modifier == 0x08 && c.keys[0] == 0x04);
+	while (!kbd_queue_empty())
+		kbd_queue_pop();
+	kbd_report(&c, 0, none);			/* retries cleanly once space exists */
+	CHECK(kbd_queue_pop() == 0x04);			/* keyup before mod release */
+	CHECK(kbd_queue_pop() == 0xE3);
 	CHECK(kbd_queue_empty());
 	return CHECK_DONE("kbd_queue_test");
 }

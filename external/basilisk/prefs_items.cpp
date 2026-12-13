@@ -27,7 +27,7 @@
 // Common preferences items (those which exist on all platforms)
 // Except for "disk", "floppy", "cdrom", "scsiX", "screen", "rom" and "ether",
 // these are guaranteed to be in the prefs.
-prefs_desc common_prefs_items[] = {
+const prefs_desc common_prefs_items[] = {
 	{"displaycolordepth", TYPE_INT32, false, "display color depth"},
 	{"disk", TYPE_STRING, true,       "device/file name of Mac volume"},
 	{"floppy", TYPE_STRING, true,     "device/file name of Mac floppy drive"},

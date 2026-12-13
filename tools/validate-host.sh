@@ -40,7 +40,7 @@ if [ -f "$ROM" ] && [ -f "$DISK" ]; then
 	trap 'rm -rf "$TMP"' EXIT
 	mkdir -p "$TMP/mac030"
 	cp -c "$DISK" "$TMP/mac030/hd.img" 2>/dev/null || cp "$DISK" "$TMP/mac030/hd.img"
-	src/mac030/build/mac030-host "$ROM" "$TMP" --until-app Finder --timeout 60 --png "$TMP/finder.png"
+	src/mac030/build/mac030-host "$ROM" "$TMP" --sound 1 --until-app Finder --timeout 60 --png "$TMP/finder.png"
 	[ -s "$TMP/finder.png" ] || { echo "FAIL: empty Finder screenshot" >&2; exit 1; }
 	echo "mac030-host Finder boot: ok ($(wc -c < "$TMP/finder.png" | tr -d ' ') byte PNG)"
 else

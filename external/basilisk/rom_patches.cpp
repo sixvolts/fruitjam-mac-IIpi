@@ -73,8 +73,10 @@ uint16 ROMVersion;
 
 static uint32 find_rom_data(uint32 start, uint32 end, const uint8 *data, uint32 data_len)
 {
+	if (end < data_len)
+		return 0;
 	uint32 ofs = start;
-	while (ofs < end) {
+	while (ofs <= end - data_len) {
 		if (!memcmp((void *)(ROMBaseHost + ofs), data, data_len))
 			return ofs;
 		ofs++;

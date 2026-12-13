@@ -9,6 +9,7 @@
 #include "hardware/gpio.h"
 #include "hardware/sync.h"
 #include "hardware/structs/qmi.h"
+#include "hardware/timer.h"
 #include "hardware/structs/xip_ctrl.h"
 #include "psram.h"
 
@@ -77,8 +78,8 @@ void __no_inline_not_in_flash_func(setup_psram)(void) {
     while ((qmi_hw->direct_csr & QMI_DIRECT_CSR_BUSY_BITS) != 0) {
     }
 
-    // RESETEN, RESET and quad enable
-    for (uint8_t i = 0; i < 4; i++) {
+    // RESETEN, RESET and quad enable (leave default 1024-byte page wrap intact)
+    for (uint8_t i = 0; i < 3; i++) {
         qmi_hw->direct_csr |= QMI_DIRECT_CSR_ASSERT_CS1N_BITS;
         switch (i) {
             case 0:
@@ -93,16 +94,20 @@ void __no_inline_not_in_flash_func(setup_psram)(void) {
                 // Quad enable
                 qmi_hw->direct_tx = 0x35;
                 break;
-            case 3:
-                // Toggle wrap boundary mode
-                qmi_hw->direct_tx = 0xc0;
-                break;
         }
         while ((qmi_hw->direct_csr & QMI_DIRECT_CSR_BUSY_BITS) != 0) {
         }
         qmi_hw->direct_csr &= ~(QMI_DIRECT_CSR_ASSERT_CS1N_BITS);
-        for (size_t j = 0; j < 20; j++) {
-            asm ("nop");
+        if (i == 1) {
+            /* Stay in SRAM while QMI direct mode is active (tRST >= 150 us) */
+            uint32_t t0 = timer_hw->timerawl;
+            while ((uint32_t)(timer_hw->timerawl - t0) < 150u) {
+                tight_loop_contents();
+            }
+        } else {
+            for (size_t j = 0; j < 20; j++) {
+                asm ("nop");
+            }
         }
         (void)qmi_hw->direct_rx;
     }

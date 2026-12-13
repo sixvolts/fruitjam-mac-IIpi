@@ -158,7 +158,7 @@ static inline uint32_t fmt_size(uint32_t fmt)
 	}
 }
 
-static int MAC030_FAST(load_fmt)(uint32_t addr, uint32_t fmt, floatx80 *out)
+static int load_fmt(uint32_t addr, uint32_t fmt, floatx80 *out)
 {
 	uint32_t sz = fmt_size(fmt);
 	if (!sz)
@@ -230,7 +230,7 @@ static inline int cmp_ordered_ccr(floatx80 a, floatx80 b)
 	return (mag_lt ^ sa) ? 0x19 : 0x00;
 }
 
-int MAC030_FAST(mac030_sane_fp68k)(uint32_t sp, uint32_t *new_sp, int *ccr_out)
+int mac030_sane_fp68k(uint32_t sp, uint32_t *new_sp, int *ccr_out)
 {
 	if (__builtin_expect(memmap.ram_size < 0x1000u || sp > memmap.ram_size - 10u, 0))
 		return 0;
@@ -312,28 +312,29 @@ int MAC030_FAST(mac030_sane_fp68k)(uint32_t sp, uint32_t *new_sp, int *ccr_out)
 		break;
 	}
 
-	/* Configure softfloat rounding mode & precision from FPState */
+	/* Configure softfloat rounding mode from FPState.  Apple SANE Single/Double
+	 * rounding precision (env & 0x0060) also restricts exponent range, which
+	 * SoftFloat's floatx80_rounding_precision does not -> fall back to ROM. */
+	if (__builtin_expect((env & 0x0060u) != 0, 0))
+		return 0;
 	static const int8 rmode_lut[4] = {
 		float_round_nearest_even,
 		float_round_up,
 		float_round_down,
 		float_round_to_zero,
 	};
-	static const int8 rprec_lut[4] = { 80, 64, 32, 0 };
 	int8 rmode = rmode_lut[(env >> 13) & 3u];
-	int8 rprec = rprec_lut[(env >> 5) & 3u];
-	if (__builtin_expect(rprec == 0, 0))
-		return 0;
+	uint16_t env_base = env & (uint16_t)~0x0080u;	/* clear stale RoundUp bit */
 
-	/* Convert to extended (dst = ext, src = fmt): exact when rprec == 80 */
+	/* Convert to extended (dst = ext, src = fmt): exact in extended precision */
 	if (code == SANE_FOZ2X) {
-		if (__builtin_expect(rprec != 80, 0))
-			return 0;
 		uint8_t *dst = mac_rw(rd32(stk + 2), 10);
 		floatx80 x;
 		if (!dst || !load_fmt(rd32(stk + 6), fmt, &x))
 			return 0;
 		store_ext(dst, x);
+		if (env != env_base)
+			wr16(memmap.ram + SANE_FPSTATE_ADDR, env_base);
 		*new_sp = sp + 10u;
 		*ccr_out = -1;
 		return 1;
@@ -361,6 +362,8 @@ int MAC030_FAST(mac030_sane_fp68k)(uint32_t sp, uint32_t *new_sp, int *ccr_out)
 		if (!dst || !sp_ext || !load_ext(sp_ext, &x))
 			return 0;
 
+		int8 prev_rmode = float_rounding_mode;
+		int8 prev_rprec = floatx80_rounding_precision;
 		float_rounding_mode = rmode;
 		floatx80_rounding_precision = 80;
 		float_exception_flags = 0;
@@ -368,8 +371,6 @@ int MAC030_FAST(mac030_sane_fp68k)(uint32_t sp, uint32_t *new_sp, int *ccr_out)
 		uint16_t sflags = 0;
 		switch (fmt) {
 		case SANE_FMT_EXT:
-			if (rprec != 80)
-				return 0;
 			store_ext(dst, x);
 			break;
 		case SANE_FMT_DBL: {
@@ -419,10 +420,14 @@ int MAC030_FAST(mac030_sane_fp68k)(uint32_t sp, uint32_t *new_sp, int *ccr_out)
 			break;
 		}
 		default:
+			float_rounding_mode = prev_rmode;
+			floatx80_rounding_precision = prev_rprec;
 			return 0;
 		}
-		if (sflags)
-			wr16(memmap.ram + SANE_FPSTATE_ADDR, env | sflags);
+		float_rounding_mode = prev_rmode;
+		floatx80_rounding_precision = prev_rprec;
+		if (sflags || env != env_base)
+			wr16(memmap.ram + SANE_FPSTATE_ADDR, env_base | sflags);
 		*new_sp = sp + 10u;
 		*ccr_out = -1;
 		return 1;
@@ -436,8 +441,10 @@ int MAC030_FAST(mac030_sane_fp68k)(uint32_t sp, uint32_t *new_sp, int *ccr_out)
 		if (!dst || !load_ext(dst, &a) || !load_fmt(rd32(stk + 6), fmt, &b))
 			return 0;
 
+		int8 prev_rmode = float_rounding_mode;
+		int8 prev_rprec = floatx80_rounding_precision;
 		float_rounding_mode = rmode;
-		floatx80_rounding_precision = rprec;
+		floatx80_rounding_precision = 80;
 		float_exception_flags = 0;
 
 		switch (code) {
@@ -446,7 +453,8 @@ int MAC030_FAST(mac030_sane_fp68k)(uint32_t sp, uint32_t *new_sp, int *ccr_out)
 		case SANE_FOMUL: res = floatx80_mul(a, b); break;
 		default:         res = floatx80_div(a, b); break;
 		}
-		/* Invalid op (0/0, Inf-Inf, 0*Inf) -> fall back for Mac SANE NaN code */
+		float_rounding_mode = prev_rmode;
+		floatx80_rounding_precision = prev_rprec;
 		/* Invalid op (NaN) or extended subnormal result -> fall back to ROM */
 		if (__builtin_expect((float_exception_flags & float_flag_invalid) ||
 				     is_x80_nan(res) ||
@@ -455,8 +463,8 @@ int MAC030_FAST(mac030_sane_fp68k)(uint32_t sp, uint32_t *new_sp, int *ccr_out)
 
 		store_ext(dst, res);
 		uint16_t sflags = sf_to_sane_flags(float_exception_flags);
-		if (sflags)
-			wr16(memmap.ram + SANE_FPSTATE_ADDR, env | sflags);
+		if (sflags || env != env_base)
+			wr16(memmap.ram + SANE_FPSTATE_ADDR, env_base | sflags);
 		*new_sp = sp + 10u;
 		*ccr_out = -1;
 		return 1;
@@ -471,14 +479,18 @@ int MAC030_FAST(mac030_sane_fp68k)(uint32_t sp, uint32_t *new_sp, int *ccr_out)
 		if (!dst || !load_ext(dst, &a))
 			return 0;
 
+		int8 prev_rmode = float_rounding_mode;
+		int8 prev_rprec = floatx80_rounding_precision;
 		float_rounding_mode = (code == SANE_FOTTI) ? float_round_to_zero : rmode;
-		floatx80_rounding_precision = (code == SANE_FOSQRT) ? rprec : 80;
+		floatx80_rounding_precision = 80;
 		float_exception_flags = 0;
 
 		if (code == SANE_FOSQRT)
 			res = floatx80_sqrt(a);
 		else
 			res = floatx80_round_to_int(a);
+		float_rounding_mode = prev_rmode;
+		floatx80_rounding_precision = prev_rprec;
 
 		/* Invalid op (NaN) or extended subnormal result -> fall back to ROM */
 		if (__builtin_expect((float_exception_flags & float_flag_invalid) ||
@@ -488,8 +500,8 @@ int MAC030_FAST(mac030_sane_fp68k)(uint32_t sp, uint32_t *new_sp, int *ccr_out)
 
 		store_ext(dst, res);
 		uint16_t sflags = sf_to_sane_flags(float_exception_flags);
-		if (sflags)
-			wr16(memmap.ram + SANE_FPSTATE_ADDR, env | sflags);
+		if (sflags || env != env_base)
+			wr16(memmap.ram + SANE_FPSTATE_ADDR, env_base | sflags);
 		*new_sp = sp + 6u;
 		*ccr_out = -1;
 		return 1;

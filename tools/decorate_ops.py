@@ -39,11 +39,13 @@ cfile = sys.argv[1]
 fnlistfile = sys.argv[2]
 
 # Read function list first:
-fns = []
+fns = set()
 
 with open(fnlistfile, 'r') as flf:
     for l in flf:
-        fns.append(l.rstrip())
+        name = l.strip()
+        if name and not name.startswith('#'):
+            fns.add(name)
 
 print("Read %d functions" % (len(fns)))
 
@@ -61,14 +63,19 @@ with open(cfile, 'r') as cf:
 def decorate_func(fname):
     return "M68K_FAST_FUNC(%s)" % (fname)
 
-def fn_special(fname):
-    return fname in fns
-
+matched = set()
 with open(cfile, 'w') as cf:
     for l in clines:
         m = re.search(r'^static void ([^(]*)\(void\)$', l)
-        if m and fn_special(m.group(1)):
+        if m and m.group(1) in fns:
             # Does function exist in special list?
+            matched.add(m.group(1))
             cf.write("static void %s(void) /* In SRAM */\n" % (decorate_func(m.group(1))))
         else:
             cf.write(l)
+
+missing = sorted(fns - matched)
+if missing:
+    sys.stderr.write("decorate_ops.py: %d hotlist entries not found in %s: %s\n" %
+                     (len(missing), cfile, ", ".join(missing)))
+    sys.exit(1)

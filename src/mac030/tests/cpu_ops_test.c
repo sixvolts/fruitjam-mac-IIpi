@@ -743,6 +743,92 @@ static void test_rom_blit_unaligned(void)
 	run_unaligned_case(0x24004u, 0x24000u, 16, 12,  4, 0xffffffffu, 0xffffffffu, 0, 0);
 }
 
+/* 68030 memory bitfield 5th-byte boundary (offset + width > 32) and BFFFO register offset */
+static void test_bitfields_030(void)
+{
+	/* 1. BFSET (A0){1:32}: must set only bit 7 (0x80) of byte ea+4, leaving bits 6..0 intact */
+	g_ram[0x6000] = 0x00; g_ram[0x6001] = 0x00; g_ram[0x6002] = 0x00; g_ram[0x6003] = 0x00;
+	g_ram[0x6004] = 0x55;
+	wr16(g_ram, 0x2000, 0xeed0); /* bfset (a0){1:32} */
+	wr16(g_ram, 0x2002, 0x0040);
+	wr16(g_ram, 0x2004, 0x40c7); /* move sr, d7 */
+	wr16(g_ram, 0x2006, 0x4e72); wr16(g_ram, 0x2008, 0x2000);
+	reset_to(0x2000, 0x4000);
+	m68k_set_reg(M68K_REG_A0, 0x6000);
+	m68k_execute(200);
+	CHECK(rd32(g_ram, 0x6000) == 0x7fffffffu);
+	CHECK(g_ram[0x6004] == 0xd5u); /* 0x55 | 0x80, NOT 0xff */
+	CHECK((m68k_get_reg(NULL, M68K_REG_D7) & 0x04) == 0x04); /* old field was 0 -> Z=1 */
+
+	/* 2. BFCLR (A0){7:26}: must clear only bit 7 (0x80) of byte ea+4 */
+	g_ram[0x6000] = 0xff; g_ram[0x6001] = 0xff; g_ram[0x6002] = 0xff; g_ram[0x6003] = 0xff;
+	g_ram[0x6004] = 0xff;
+	wr16(g_ram, 0x2000, 0xecd0); /* bfclr (a0){7:26} */
+	wr16(g_ram, 0x2002, 0x01da);
+	wr16(g_ram, 0x2004, 0x4e72); wr16(g_ram, 0x2006, 0x2000);
+	reset_to(0x2000, 0x4000);
+	m68k_set_reg(M68K_REG_A0, 0x6000);
+	m68k_execute(200);
+	CHECK(rd32(g_ram, 0x6000) == 0xfe000000u);
+	CHECK(g_ram[0x6004] == 0x7fu); /* bit 7 cleared, bits 6..0 intact (NOT 0x3f!) */
+
+	/* 3. BFCHG (A0){1:32}: toggles only bit 7 of ea+4 */
+	g_ram[0x6000] = 0x80; g_ram[0x6001] = 0x00; g_ram[0x6002] = 0x00; g_ram[0x6003] = 0x00;
+	g_ram[0x6004] = 0xa5;
+	wr16(g_ram, 0x2000, 0xead0); /* bfchg (a0){1:32} */
+	wr16(g_ram, 0x2002, 0x0040);
+	wr16(g_ram, 0x2004, 0x4e72); wr16(g_ram, 0x2006, 0x2000);
+	reset_to(0x2000, 0x4000);
+	m68k_set_reg(M68K_REG_A0, 0x6000);
+	m68k_execute(200);
+	CHECK(rd32(g_ram, 0x6000) == 0xffffffffu);
+	CHECK(g_ram[0x6004] == 0x25u); /* 0xa5 ^ 0x80 */
+
+	/* 4. BFTST (A0){1:32}: Z=1 when bits 30..0 of ea..ea+3 and bit 7 of ea+4 are 0 (bits 6..0 of ea+4 set) */
+	g_ram[0x6000] = 0x80; g_ram[0x6001] = 0x00; g_ram[0x6002] = 0x00; g_ram[0x6003] = 0x00;
+	g_ram[0x6004] = 0x7f;
+	wr16(g_ram, 0x2000, 0xe8d0); /* bftst (a0){1:32} */
+	wr16(g_ram, 0x2002, 0x0040);
+	wr16(g_ram, 0x2004, 0x40c7); /* move sr, d7 */
+	wr16(g_ram, 0x2006, 0x4e72); wr16(g_ram, 0x2008, 0x2000);
+	reset_to(0x2000, 0x4000);
+	m68k_set_reg(M68K_REG_A0, 0x6000);
+	m68k_execute(200);
+	CHECK((m68k_get_reg(NULL, M68K_REG_D7) & 0x0c) == 0x04); /* N=0, Z=1 */
+
+	/* 5. BFINS D0, (A0){1:32}: writes bit 0 of D0 into bit 7 of ea+4, sets Z from inserted D0 */
+	g_ram[0x6000] = 0x80; g_ram[0x6001] = 0xff; g_ram[0x6002] = 0xff; g_ram[0x6003] = 0xff;
+	g_ram[0x6004] = 0xd5; /* bit 7 = 1, bits 6..0 = 0x55 */
+	wr16(g_ram, 0x2000, 0xefd0); /* bfins d0, (a0){1:32} */
+	wr16(g_ram, 0x2002, 0x0040);
+	wr16(g_ram, 0x2004, 0x40c7); /* move sr, d7 */
+	wr16(g_ram, 0x2006, 0x4e72); wr16(g_ram, 0x2008, 0x2000);
+	reset_to(0x2000, 0x4000);
+	m68k_set_reg(M68K_REG_A0, 0x6000);
+	m68k_set_reg(M68K_REG_D0, 0); /* insert 0 over non-zero memory -> Z must be 1! */
+	m68k_execute(200);
+	CHECK(rd32(g_ram, 0x6000) == 0x80000000u);
+	CHECK(g_ram[0x6004] == 0x55u); /* bit 7 cleared to 0, bits 6..0 preserved */
+	CHECK((m68k_get_reg(NULL, M68K_REG_D7) & 0x0c) == 0x04); /* N=0, Z=1 */
+
+	reset_to(0x2000, 0x4000);
+	m68k_set_reg(M68K_REG_A0, 0x6000);
+	m68k_set_reg(M68K_REG_D0, 0x12345679u); /* bit 0 = 1 -> bit 7 of ea+4 becomes 1 */
+	m68k_execute(200);
+	CHECK(rd32(g_ram, 0x6000) == (0x80000000u | (0x12345679u >> 1)));
+	CHECK(g_ram[0x6004] == 0xd5u); /* 0x55 | 0x80, NOT 0x79! */
+
+	/* 6. BFFFO D1{D2:16}, D3: must add full 32-bit Do (not Do & 31) */
+	wr16(g_ram, 0x2000, 0xedc1); /* bfffo d1{d2:16}, d3 */
+	wr16(g_ram, 0x2002, 0x3890);
+	wr16(g_ram, 0x2004, 0x4e72); wr16(g_ram, 0x2006, 0x2000);
+	reset_to(0x2000, 0x4000);
+	m68k_set_reg(M68K_REG_D1, 0x00100000u); /* bit 11 from MSB */
+	m68k_set_reg(M68K_REG_D2, 0x10000023u); /* 3 mod 32 -> 8 zeros before first 1 */
+	m68k_execute(200);
+	CHECK(m68k_get_reg(NULL, M68K_REG_D3) == 0x1000002bu);
+}
+
 int main(void)
 {
 	g_ram = calloc(1, RAM_SZ);
@@ -762,6 +848,7 @@ int main(void)
 	test_move_and_or_fast();
 	test_rom_blit();
 	test_rom_blit_unaligned();
+	test_bitfields_030();
 	test_stack_and_sr();
 	test_030_indexed_ea();
 	test_kernels();

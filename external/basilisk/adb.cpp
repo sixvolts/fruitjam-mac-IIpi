@@ -54,7 +54,7 @@ static uint8 key_states[16];				// Key states (Mac keycodes)
 #define MATRIX(code) (key_states[code >> 3] & (1 << (~code & 7)))
 
 // Keyboard event buffer (Mac keycodes with up/down flag)
-const int KEY_BUFFER_SIZE = 16;
+const int KEY_BUFFER_SIZE = 64;
 static uint8 key_buffer[KEY_BUFFER_SIZE];
 static unsigned int key_read_ptr = 0, key_write_ptr = 0;
 
@@ -258,8 +258,11 @@ void ADBMouseMoved(int x, int y)
 void ADBMouseDown(int button)
 {
     // O2S: Add button to buffer
-    button_buffer[button_write_ptr] = button;
-    button_write_ptr = (button_write_ptr + 1) % BUTTON_BUFFER_SIZE;
+    unsigned int next = (button_write_ptr + 1) % BUTTON_BUFFER_SIZE;
+    if (next != button_read_ptr) {
+        button_buffer[button_write_ptr] = button;
+        button_write_ptr = next;
+    }
 
     // O2S: mouse_button[button] = true;
 	SetInterruptFlag(INTFLAG_ADB);
@@ -274,8 +277,11 @@ void ADBMouseDown(int button)
 void ADBMouseUp(int button)
 {
     // O2S: Add button to buffer
-    button_buffer[button_write_ptr] = button | 0x80;
-    button_write_ptr = (button_write_ptr + 1) % BUTTON_BUFFER_SIZE;
+    unsigned int next = (button_write_ptr + 1) % BUTTON_BUFFER_SIZE;
+    if (next != button_read_ptr) {
+        button_buffer[button_write_ptr] = button | 0x80;
+        button_write_ptr = next;
+    }
 
     // O2S: mouse_button[button] = false;
 	SetInterruptFlag(INTFLAG_ADB);
@@ -302,9 +308,12 @@ void ADBSetRelMouseMode(bool relative)
 
 void ADBKeyDown(int code)
 {
-	// Add keycode to buffer
-	key_buffer[key_write_ptr] = code;
-	key_write_ptr = (key_write_ptr + 1) % KEY_BUFFER_SIZE;
+	// Add keycode to buffer (drop excess rather than wrapping and wiping queue)
+	unsigned int next = (key_write_ptr + 1) % KEY_BUFFER_SIZE;
+	if (next != key_read_ptr) {
+		key_buffer[key_write_ptr] = code;
+		key_write_ptr = next;
+	}
 
 	// Set key in matrix
 	key_states[code >> 3] |= (1 << (~code & 7));
@@ -321,9 +330,12 @@ void ADBKeyDown(int code)
 
 void ADBKeyUp(int code)
 {
-	// Add keycode to buffer
-	key_buffer[key_write_ptr] = code | 0x80;	// Key-up flag
-	key_write_ptr = (key_write_ptr + 1) % KEY_BUFFER_SIZE;
+	// Add keycode to buffer (drop excess rather than wrapping and wiping queue)
+	unsigned int next = (key_write_ptr + 1) % KEY_BUFFER_SIZE;
+	if (next != key_read_ptr) {
+		key_buffer[key_write_ptr] = code | 0x80;	// Key-up flag
+		key_write_ptr = next;
+	}
 
 	// Clear key in matrix
 	key_states[code >> 3] &= ~(1 << (~code & 7));

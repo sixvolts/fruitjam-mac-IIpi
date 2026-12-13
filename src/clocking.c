@@ -9,6 +9,7 @@
 #include "hardware/pll.h"
 #include "hardware/structs/ioqspi.h"
 #include "hardware/structs/qmi.h"
+#include "hardware/timer.h"
 #include "hardware/sync.h"
 #include "hardware/vreg.h"
 
@@ -40,7 +41,9 @@ static void __no_inline_not_in_flash_func(set_qmi_timing)() {
 }
 
 #ifndef RP2350_PSRAM_MAX_SELECT_FS64
-#define RP2350_PSRAM_MAX_SELECT_FS64 (125000000)
+/* 7.0 us (in units of 64 cycles) leaves margin for an in-flight cache-line
+ * transfer to finish before APS6404L's 8 us tCEM limit. */
+#define RP2350_PSRAM_MAX_SELECT_FS64 (109375000)
 #endif
 
 #ifndef RP2350_PSRAM_MIN_DESELECT_FS
@@ -127,19 +130,30 @@ static void set_psram_timing(void) {
 static void __no_inline_not_in_flash_func(clock_init)(int sys_clk_div) {
     uint32_t intr_stash = save_and_disable_interrupts();
 
-    // Before messing with clock speeds ensure QSPI clock is nice and slow
+    // Before messing with clock speeds ensure both Flash (M0) and PSRAM (M1) are slow
     hw_write_masked(&qmi_hw->m[0].timing, 6, QMI_M0_TIMING_CLKDIV_BITS);
+    hw_write_masked(&qmi_hw->m[1].timing, 6, QMI_M1_TIMING_CLKDIV_BITS);
 
-    // We're going to go fast, boost the voltage a little.  Override with
-    // the CMake setting VREG_VOLTAGE, e.g. -DVREG_VOLTAGE=1_25.
+    // We're going to go fast, boost the voltage a little and let DVDD settle
+    // (stay in SRAM via timer_hw while QMI is reconfiguring).
+    bool boosted = false;
 #ifdef VREG_VOLTAGE_OVERRIDE
     vreg_set_voltage(VREG_VOLTAGE_OVERRIDE);
+    boosted = true;
 #else
-    if (sys_clk_div == CLK_SYS_288MHZ)
+    if (sys_clk_div == CLK_SYS_288MHZ) {
         vreg_set_voltage(VREG_VOLTAGE_1_25);
-    else if (sys_clk_div != CLK_SYS_132MHZ)
+        boosted = true;
+    } else if (sys_clk_div != CLK_SYS_132MHZ) {
         vreg_set_voltage(VREG_VOLTAGE_1_20);
+        boosted = true;
+    }
 #endif
+    if (boosted) {
+        uint32_t t0 = timer_hw->timerawl;
+        while ((uint32_t)(timer_hw->timerawl - t0) < 1000u)
+            tight_loop_contents();
+    }
 
     // Force a read through XIP to ensure the timing is applied before raising the clock rate
     volatile uint32_t* ptr = (volatile uint32_t*)0x14000000;
@@ -230,7 +244,7 @@ static int best_sys_clock_hz(uint32_t freq_hz, uint *vco_out, uint *postdiv1_out
         for (uint postdiv1 = 7; postdiv1 >= 1; postdiv1--) {
             for (uint postdiv2 = postdiv1; postdiv2 >= 1; postdiv2--) {
                 uint out = vco_hz / (postdiv1 * postdiv2);
-                int diff = abs(freq_hz - out);
+                int diff = (int)freq_hz - (int)out;
                 int absdiff = abs(diff);
                 if (absdiff < best && !(vco_hz % (postdiv1 * postdiv2))) {
                     printf("out=%d diff=%d absdiff=%d\n", out, diff, absdiff);

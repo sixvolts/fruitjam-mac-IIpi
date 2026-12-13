@@ -27,7 +27,8 @@ typedef struct {
 	const uint8_t *ram;
 	uint32_t size;
 	int bad;		/* a read went outside RAM */
-	struct { uint32_t addr, value; uint8_t len; } w[MAX_WRITES];
+	/* bit 31 of addr_len = 1 for 1-byte write, 0 for 4-byte write (RAM < 2 GB) */
+	struct { uint32_t addr_len, value; } w[MAX_WRITES];
 	int nw;
 } mix_t;
 
@@ -50,9 +51,8 @@ static void later(mix_t *m, uint32_t addr, uint32_t value, int len)
 		m->bad = 1;
 		return;
 	}
-	m->w[m->nw].addr = addr;
+	m->w[m->nw].addr_len = addr | (len == 1 ? 0x80000000u : 0u);
 	m->w[m->nw].value = value;
-	m->w[m->nw].len = (uint8_t)len;
 	m->nw++;
 }
 
@@ -237,7 +237,7 @@ static int mix_voice(mix_t *m, uint32_t voices, uint8_t *acc, uint32_t pairs, ui
 	return 2;
 }
 
-int MAC030_FAST(dott_mix)(const dott_mix_args *a)
+int dott_mix(const dott_mix_args *a)
 {
 	static mix_t m;		/* the write queue is too big for core 1's stack */
 	const uint32_t count = a->count;
@@ -286,9 +286,10 @@ int MAC030_FAST(dott_mix)(const dott_mix_args *a)
 	}
 
 	for (int k = 0; k < m.nw; k++) {
-		uint8_t *p = memmap.ram + m.w[k].addr;
+		uint32_t al = m.w[k].addr_len;
+		uint8_t *p = memmap.ram + (al & 0x7fffffffu);
 		uint32_t v = m.w[k].value;
-		if (m.w[k].len == 1) {
+		if (al & 0x80000000u) {
 			p[0] = (uint8_t)v;
 		} else {
 			p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v;

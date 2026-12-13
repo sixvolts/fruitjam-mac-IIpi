@@ -27,6 +27,10 @@ void LoadXPRAM(const char *)
 
 void SaveXPRAM(void)
 {
+	/* The Startup Disk control panel's choice: drive number and
+	 * driver refnum (disk.cpp writes startup.txt) */
+	if (memcmp(XPRAM + 0x78, last_saved + 0x78, 4) != 0)
+		DiskStartupChanged();
 	if (mf_save(XPRAM_PATH, XPRAM, XPRAM_SIZE)) {
 		memcpy(last_saved, XPRAM, XPRAM_SIZE);
 		retry_wait = 0;
@@ -47,11 +51,6 @@ extern "C" void mac030_xpram_poll(void)
 {
 	if (retry_wait && --retry_wait)
 		return;
-	if (memcmp(XPRAM, last_saved, XPRAM_SIZE) != 0) {
-		/* The Startup Disk control panel's choice: drive number and
-		 * driver refnum (disk.cpp writes startup.txt) */
-		if (memcmp(XPRAM + 0x78, last_saved + 0x78, 4) != 0)
-			DiskStartupChanged();
+	if (memcmp(XPRAM, last_saved, XPRAM_SIZE) != 0)
 		SaveXPRAM();
-	}
 }

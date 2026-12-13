@@ -52,7 +52,7 @@ static inline uint8 *Mac2HostAddr(uint32 addr) {return (uint8 *)(MEMBaseDiff + a
 static inline uint32 Host2MacAddr(uint8 *addr) {return (uint32)((uintptr)addr - MEMBaseDiff);}
 #endif
 
-static inline uint32 ReadMacInt32(uint32 addr) {uint8 *p = Mac2HostAddr(addr); return (p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3];}
+static inline uint32 ReadMacInt32(uint32 addr) {uint8 *p = Mac2HostAddr(addr); return ((uint32)p[0] << 24) | ((uint32)p[1] << 16) | ((uint32)p[2] << 8) | p[3];}
 static inline uint32 ReadMacInt16(uint32 addr) {uint8 *p = Mac2HostAddr(addr); return (p[0] << 8) | p[1];}
 static inline uint32 ReadMacInt8(uint32 addr) {return *Mac2HostAddr(addr);}
 static inline void WriteMacInt32(uint32 addr, uint32 l) {uint8 *p = Mac2HostAddr(addr); p[0] = l >> 24; p[1] = l >> 16; p[2] = l >> 8; p[3] = l;}

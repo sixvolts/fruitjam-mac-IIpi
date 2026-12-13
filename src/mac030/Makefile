@@ -32,10 +32,13 @@ all: lib board
 lib: $(B)/libbasilisk.a
 board: $(BOARD_OBJS)
 
+BOARD_CFLAGS := -O2 -g -fwrapv -std=gnu11 -Wall -Wextra -Wno-unused-parameter
+BOARD_CXXFLAGS := -O2 -g -fwrapv -std=gnu++17 -fno-exceptions -fno-rtti -Wall -Wextra -Wno-unused-parameter -include sysdeps.h
+
 $(B)/b_%.o: %.cpp config.h sysdeps.h | $(B)
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -Wall -Wno-unused-parameter -c -o $@ $<
+	$(CXX) $(CPPFLAGS) $(BOARD_CXXFLAGS) -c -o $@ $<
 $(B)/b_%.o: %.c | $(B)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+	$(CC) $(CPPFLAGS) $(BOARD_CFLAGS) -c -o $@ $<
 
 $(B):
 	mkdir -p $(B)
@@ -63,16 +66,16 @@ $(B)/mips_cap.o: $(MU)/mips_cap.c | $(B)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 $(B)/memmap.o: memmap.c memmap.h | $(B)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+	$(CC) $(CPPFLAGS) $(BOARD_CFLAGS) -c -o $@ $<
 $(B)/sane.o: sane.c sane.h memmap.h | $(B)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+	$(CC) $(CPPFLAGS) $(BOARD_CFLAGS) -c -o $@ $<
 
 $(B)/dott_mix.o: dott_mix.c dott_mix.h memmap.h | $(B)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+	$(CC) $(CPPFLAGS) $(BOARD_CFLAGS) -c -o $@ $<
 $(B)/dott_blit.o: dott_blit.c dott_blit.h memmap.h | $(B)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+	$(CC) $(CPPFLAGS) $(BOARD_CFLAGS) -c -o $@ $<
 $(B)/wc2_blit.o: wc2_blit.c wc2_blit.h memmap.h | $(B)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+	$(CC) $(CPPFLAGS) $(BOARD_CFLAGS) -c -o $@ $<
 
 $(B)/libbasilisk.a: $(LIB_OBJS)
 	rm -f $@

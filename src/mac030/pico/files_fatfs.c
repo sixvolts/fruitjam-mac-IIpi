@@ -4,9 +4,20 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <malloc.h>
+#include <unistd.h>
 #include "ff.h"
 #include "pico.h"
 #include "files.h"
+
+/* Reserve at least 4 KB of heap before allocating optional fast-seek maps */
+static size_t heap_free_bytes(void)
+{
+	extern char __StackLimit;
+	struct mallinfo mi = mallinfo();
+	ptrdiff_t unmapped = &__StackLimit - (char *)sbrk(0);
+	return (unmapped > 0 ? (size_t)unmapped : 0) + (size_t)mi.fordblks;
+}
 
 /* An open file with FatFs's cluster link map: with it, f_lseek finds a
  * cluster from the map instead of walking the FAT chain, which for a seek
@@ -30,7 +41,12 @@ void *mf_open(const char *path, bool want_write, bool *read_only)
 	if (!o)
 		return NULL;
 	FIL *f = &o->f;
-	if (f_open(f, path, FA_READ | (rw ? FA_WRITE : 0)) != FR_OK) {
+	FRESULT ofr = f_open(f, path, FA_READ | (rw ? FA_WRITE : 0));
+	if (ofr != FR_OK && rw && (ofr == FR_WRITE_PROTECTED || ofr == FR_DENIED)) {
+		rw = false;
+		ofr = f_open(f, path, FA_READ);
+	}
+	if (ofr != FR_OK) {
 		free(o);
 		return NULL;
 	}
@@ -40,15 +56,17 @@ void *mf_open(const char *path, bool want_write, bool *read_only)
 	FRESULT fr = f_lseek(f, CREATE_LINKMAP);
 	DWORD need = probe[0];
 	f->cltbl = NULL;
-	if (fr == FR_OK && need >= 2) {
-		o->clmt = malloc(need * sizeof(DWORD));
+	size_t bytes = (size_t)need * sizeof(DWORD);
+	if (fr == FR_OK && need >= 2 && heap_free_bytes() >= bytes + 4096u) {
+		o->clmt = malloc(bytes);
 		if (o->clmt) {
-			memcpy(o->clmt, probe, need * sizeof(DWORD));
+			memcpy(o->clmt, probe, bytes);
 			f->cltbl = o->clmt;
 			printf("mac030: %s: fast seek (%u fragments)\n", path, (unsigned)((need - 1) / 2));
 		}
-	} else if (fr == FR_NOT_ENOUGH_CORE && need >= 2 && need <= CLMT_MAX) {
-		o->clmt = malloc(need * sizeof(DWORD));
+	} else if (fr == FR_NOT_ENOUGH_CORE && need >= 2 && need <= CLMT_MAX &&
+		   heap_free_bytes() >= bytes + 4096u) {
+		o->clmt = malloc(bytes);
 		if (o->clmt) {
 			o->clmt[0] = need;
 			f->cltbl = o->clmt;
@@ -142,6 +160,10 @@ size_t mf_read(void *f, void *buf, uint64_t off, size_t len)
 
 size_t mf_write(void *f, const void *buf, uint64_t off, size_t len)
 {
+	/* Never extend image files or allow fast-seek f_lseek to clamp past EOF */
+	uint64_t fsz = f_size((FIL *)f);
+	if (off > fsz || len > fsz - off)
+		return 0;
 	if (f_lseek((FIL *)f, (FSIZE_t)off) != FR_OK)
 		return 0;
 	size_t done = 0;
@@ -158,7 +180,7 @@ size_t mf_write(void *f, const void *buf, uint64_t off, size_t len)
 	 * f_sync would only rewrite the directory entry (the image never grows),
 	 * costing an extra card write per Mac write.  A partial sector stays in
 	 * FatFs's buffer until synced, so sync those at once. */
-	if ((off | len) % 512 != 0 && f_sync((FIL *)f) != FR_OK)
+	if ((off | done) % 512 != 0 && f_sync((FIL *)f) != FR_OK)
 		return 0;
 	return done;
 }

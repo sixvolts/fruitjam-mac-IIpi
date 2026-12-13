@@ -376,6 +376,9 @@ void TimerReset(void)
 		desc = next;
 	}
 	tmDescList = NULL;
+#if PRECISE_TIMING_POLL
+	wakeup_time = wakeup_time_max;
+#endif
 }
 
 
@@ -392,6 +395,7 @@ int16 InsTime(uint32 tm, uint16 trap)
 	else {
 		TMDesc *desc = new TMDesc;
 		desc->task = tm;
+		timer_current_time(desc->wakeup);
 		desc->next = tmDescList;
 		tmDescList = desc;
 	}
@@ -509,7 +513,7 @@ int16 PrimeTime(uint32 tm, int32 time)
 			// then re-installed using InsXTime(). Since tmWakeUp was set, this is case (b).
 			// The remaining time was saved in tmCount by RmvTime().
 			if (time == 0) {
-				timer_mac2host_time(delay, ReadMacInt16(tm + tmCount));
+				timer_mac2host_time(delay, (int32)ReadMacInt32(tm + tmCount));
 			}
 
 			// Yes, calculate wakeup time relative to last scheduled time

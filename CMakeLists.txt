@@ -162,6 +162,7 @@ add_custom_command(OUTPUT ${MAC030_GEN}/m68kops.c ${MAC030_GEN}/m68kops.h
   COMMAND ${MAC030_GEN}/m68kmake ${MAC030_GEN} ${MU_DIR}/Musashi/m68k_in.c
   COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tools/decorate_ops.py ${MAC030_GEN}/m68kops.c ${MAC030_HOT_LIST}
   DEPENDS ${MU_DIR}/Musashi/m68k_in.c ${MU_DIR}/Musashi/m68kmake.c ${MAC030_HOT_LIST} ${CMAKE_CURRENT_SOURCE_DIR}/tools/decorate_ops.py
+  VERBATIM
   )
 # ...and the Musashi helpers it found hot
 set_source_files_properties(${MU_DIR}/Musashi/m68kcpu.c ${MAC030_GEN}/m68kops.c
@@ -179,7 +180,8 @@ if (MAC030_CHIME)
   add_custom_command(OUTPUT ${MAC030_CHIME_SRC}
     COMMAND mkdir -p ${MAC030_GEN}
     COMMAND python3 ${CMAKE_CURRENT_SOURCE_DIR}/tools/wav2chime.py ${MAC030_CHIME} ${MAC030_CHIME_SRC}
-    DEPENDS ${MAC030_CHIME} ${CMAKE_CURRENT_SOURCE_DIR}/tools/wav2chime.py)
+    DEPENDS ${MAC030_CHIME} ${CMAKE_CURRENT_SOURCE_DIR}/tools/wav2chime.py
+    VERBATIM)
   message(STATUS "Mac IIpi: startup chime from ${MAC030_CHIME}")
 else()
   set(MAC030_CHIME_SRC ${MAC030_DIR}/chime_none.c)
@@ -203,7 +205,14 @@ target_compile_definitions(mac030_core PRIVATE PICO_ON_DEVICE=1)
 if (MAC030_COUNT_INSNS)
   target_compile_definitions(mac030_core PRIVATE MAC030_COUNT_INSNS=1)
 endif()
-target_compile_options(mac030_core PRIVATE -w -fwrapv
+# Keep -w scoped to upstream Basilisk II / Musashi; enable warnings on src/mac030/*
+set_property(SOURCE
+  ${BII_CPP}
+  ${MU_DIR}/basilisk_glue.cpp ${MU_DIR}/musashi_regs.c ${MU_DIR}/mips_cap.c
+  ${MU_DIR}/Musashi/m68kcpu.c ${MU_DIR}/Musashi/softfloat/softfloat.c
+  ${MAC030_GEN}/m68kops.c ${MU_DIR}/m68kexec.c
+  APPEND PROPERTY COMPILE_OPTIONS "-w")
+target_compile_options(mac030_core PRIVATE -Wall -Wextra -Wno-unused-parameter -fwrapv
   "SHELL:-include \"${MAC030_DIR}/config.h\""
   "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include \"${MAC030_DIR}/sysdeps.h\">"
   "$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti;-std=gnu++17>")

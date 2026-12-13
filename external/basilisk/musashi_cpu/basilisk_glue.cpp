@@ -537,6 +537,9 @@ static int egret_stub(void)
 			m68k_get_reg(NULL, M68K_REG_PPC));
 	WriteMacInt16(pb + 14, 0);	// pbResult = noErr (EgretPB layout from memory, unverified)
 	m68k_set_reg(M68K_REG_D0, 0);
+	// Match ROM OS-trap epilogue (tst.w d0 -> Z=1, N=V=C=0, X preserved)
+	uint32 sr = m68k_get_reg(NULL, M68K_REG_SR);
+	m68k_set_reg(M68K_REG_SR, (sr & ~0x0fu) | 0x04u);
 	return 1;
 }
 
@@ -730,14 +733,21 @@ void Start680x0(void)
  *  r->a[7] and r->sr are unused, as with the UAE glue.
  */
 
+extern "C" int m68ki_initial_cycles;
+extern "C" int m68ki_remaining_cycles;
+
 static void run_until_exec_return(void)
 {
 	bool outer = exec_return;
+	int outer_init = m68ki_initial_cycles;
+	int outer_rem = m68ki_remaining_cycles;
 	exec_return = false;
 	while (!exec_return) {
 		update_irq();
 		MAC030_EXECUTE();
 	}
+	m68ki_initial_cycles = outer_init;
+	m68ki_remaining_cycles = outer_rem;
 	exec_return = outer;
 }
 

@@ -44,7 +44,7 @@ uint8_t *memmap_mac2host_writable(uint32_t mac, uint32_t len)
 
 static inline int host_in(const uint8_t *p, const uint8_t *base, uint32_t size)
 {
-	return base && p >= base && (size_t)(p - base) < size;
+	return base && (uintptr_t)p - (uintptr_t)base < size;
 }
 
 uint32_t memmap_host2mac(const uint8_t *host)
@@ -82,7 +82,7 @@ int MAC030_FAST(mac030_blockmove)(uint32_t src, uint32_t dst, int32_t count)
 	}
 	if (d == s)
 		return 1;
-	if (d < s || (size_t)(d - s) >= n) {
+	if ((uintptr_t)d < (uintptr_t)s || (uintptr_t)d - (uintptr_t)s >= n) {
 		while (n >= 16) {
 			uint32_t w0, w1, w2, w3;
 			memcpy(&w0, s, 4); memcpy(&w1, s + 4, 4);

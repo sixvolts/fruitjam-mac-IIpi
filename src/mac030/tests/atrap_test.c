@@ -231,17 +231,20 @@ static void test_os_entry_and_roundtrip(uint8_t *ram, uint32_t ram_sz, uint16_t 
 	CHECK((m68k_get_reg(NULL, M68K_REG_D7) & 0x0f) == 0x08); /* N=1, Z=0, V=0, C=0 */
 }
 
-static void test_blockmove_trap(uint8_t *ram, uint32_t ram_sz)
+static void test_blockmove_trap(uint8_t *ram, uint8_t *rom, uint32_t ram_sz)
 {
-	/* Native _BlockMove (0xA02E) when jCacheFlush ($6f4) is in ROM */
+	/* Native _BlockMove (0xA02E) when trap $2E and jCacheFlush ($6f4) are in ROM */
 	wr32(ram, 0x28, ram_sz + 0x99b0u);
-	wr32(ram, 0x0400 + 0x2e * 4, 0x3200);
+	wr32(ram, 0x0400 + 0x2e * 4, ram_sz + 0xc9b0u);
 	wr32(ram, 0x06f4, ram_sz + 0x9a7cu);
 	wr16(ram, 0x2000, 0xa02e); /* _BlockMove */
 	wr16(ram, 0x2002, 0x40c7); /* move sr, d7 */
 	wr16(ram, 0x2004, 0x4e72); /* stop #$2000 */
 	wr16(ram, 0x2006, 0x2000);
-	/* Fallback marker at 0x3200: moveq #99, d6; stop #$2000 */
+	/* Fallback marker at ROM+0xc9b0 and RAM 0x3200: moveq #99, d6; stop #$2000 */
+	wr16(rom, 0xc9b0, 0x7c63);
+	wr16(rom, 0xc9b2, 0x4e72);
+	wr16(rom, 0xc9b4, 0x2000);
 	wr16(ram, 0x3200, 0x7c63);
 	wr16(ram, 0x3202, 0x4e72);
 	wr16(ram, 0x3204, 0x2000);
@@ -265,9 +268,10 @@ static void test_blockmove_trap(uint8_t *ram, uint32_t ram_sz)
 	CHECK((m68k_get_reg(NULL, M68K_REG_D7) & 0x0f) == 0x04); /* Z=1 */
 	CHECK(memcmp(ram + 0x9000, ram + 0x8000, 37) == 0);
 
-	/* Patched jCacheFlush ($6f4 in RAM) forces 0xA02E (count > 12) to fall back
+	/* Patched jCacheFlush ($6f4 in RAM) forces 0xA02E to fall back
 	 * to the OS trap table, whereas _BlockMoveData (0xA22E) stays native. */
 	wr32(ram, 0x06f4, 0x00004000u);
+	wr16(ram, 0x4000, 0x4e75);
 	reset_cpu_for_test(ram, 0x2000, 0x2800);
 	m68k_set_reg(M68K_REG_A0, 0x8000);
 	m68k_set_reg(M68K_REG_A1, 0x9000);
@@ -287,6 +291,16 @@ static void test_blockmove_trap(uint8_t *ram, uint32_t ram_sz)
 	CHECK(m68k_get_reg(NULL, M68K_REG_PC) == 0x2008);
 	CHECK(m68k_get_reg(NULL, M68K_REG_D6) == 0);
 	CHECK(memcmp(ram + 0x9000, ram + 0x8000, 37) == 0);
+
+	/* Patched trap $2E in RAM makes even 0xA22E fall back to the guest handler */
+	wr32(ram, 0x0400 + 0x2e * 4, 0x3200);
+	reset_cpu_for_test(ram, 0x2000, 0x2800);
+	m68k_set_reg(M68K_REG_A0, 0x8000);
+	m68k_set_reg(M68K_REG_A1, 0x9000);
+	m68k_set_reg(M68K_REG_D0, 37);
+	m68k_set_reg(M68K_REG_D6, 0);
+	m68k_execute(100);
+	CHECK(m68k_get_reg(NULL, M68K_REG_D6) == 99);
 }
 
 int main(void)
@@ -313,7 +327,7 @@ int main(void)
 	test_os_entry_and_roundtrip(ram, ram_sz, 0xa029); /* OS, preserve A0 */
 	test_os_entry_and_roundtrip(ram, ram_sz, 0xa11e); /* OS, return A0 */
 
-	test_blockmove_trap(ram, ram_sz);
+	test_blockmove_trap(ram, rom, ram_sz);
 
 	/* Patched vector 0x28 falls back to normal 68k exception */
 	wr32(ram, 0x28, 0x3100);

@@ -19,6 +19,7 @@
 #include "main.h"
 #include "audio.h"
 #include "audio_defs.h"
+#include "memmap.h"
 #include "sound_ring.h"
 #include "audio_board.h"
 
@@ -119,12 +120,17 @@ static void queue_block(void)
 	uint32 frames = info ? ReadMacInt32(info + scd_sampleCount) : 0;
 	int bits = info ? ReadMacInt16(info + scd_sampleSize) : 0;
 	int channels = info ? ReadMacInt16(info + scd_numChannels) : 0;
-	if (!frames || (bits != 8 && bits != 16) || (channels != 1 && channels != 2)) {
+	if (!frames || frames > AUDIO_BLOCK_FRAMES * 4u || (bits != 8 && bits != 16) || (channels != 1 && channels != 2)) {
 		sound_ring_put_silence(&mac030_sound_ring, AUDIO_BLOCK_FRAMES);
 		return;
 	}
-	sound_ring_put_mac(&mac030_sound_ring, Mac2HostAddr(ReadMacInt32(info + scd_buffer)),
-			   frames, bits, channels, ring_volume());
+	uint32 byte_len = frames * (uint32)channels * (uint32)(bits >> 3);
+	const uint8 *src = memmap_mac2host(ReadMacInt32(info + scd_buffer), byte_len);
+	if (!src) {
+		sound_ring_put_silence(&mac030_sound_ring, AUDIO_BLOCK_FRAMES);
+		return;
+	}
+	sound_ring_put_mac(&mac030_sound_ring, src, frames, bits, channels, ring_volume());
 }
 
 /* SDL locks its audio thread out around source changes.  Here only core 1

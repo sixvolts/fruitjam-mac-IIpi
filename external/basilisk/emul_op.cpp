@@ -51,8 +51,11 @@
 
 extern bool tick_inhibit;
 extern void mac030_rtc_set_byte(int i, uint8 b);	// mac030: rtc_board.cpp
+extern "C" void mac030_rtc_flush(void);			// mac030: rtc_board.cpp
+extern "C" void mac030_xpram_poll(void);		// mac030: xpram_board.cpp
 extern void mac030_shut_down(void);			// mac030: platform.cpp
 extern "C" void mac030_chime_trigger(void);		// mac030: chime.c
+static bool adb_pending_before_start;
 
 void PlayStartupSound();
 
@@ -90,6 +93,12 @@ void EmulOp(uint16 opcode, M68kRegisters *r)
 		case M68K_EMUL_OP_RESET: {			// MacOS reset
 			D(bug("*** RESET ***\n"));
 			tick_inhibit = true;
+#if MAC030
+			/* Flush any pending Startup Disk / XPRAM / RTC changes before DiskOpen */
+			mac030_xpram_poll();
+			mac030_rtc_flush();
+			adb_pending_before_start = false;
+#endif
 			CDROMRemount(); // for System 7.x
 			TimerReset();
 			EtherReset();
@@ -547,8 +556,15 @@ void EmulOp(uint16 opcode, M68kRegisters *r)
 
 			if (InterruptFlags & INTFLAG_ADB) {
 				ClearInterruptFlag(INTFLAG_ADB);
-				if (HasMacStarted())
+				if (HasMacStarted()) {
+					adb_pending_before_start = false;
 					ADBInterrupt();
+				} else {
+					adb_pending_before_start = true;
+				}
+			} else if (adb_pending_before_start && HasMacStarted()) {
+				adb_pending_before_start = false;
+				ADBInterrupt();
 			}
 
 			if (InterruptFlags & INTFLAG_NMI) {

@@ -48,7 +48,9 @@
 
 static uint32 find_rsrc_data(const uint8 *rsrc, uint32 max, const uint8 *search, uint32 search_len, uint32 ofs = 0)
 {
-	while (ofs < max - search_len) {
+	if (max < search_len)
+		return 0;
+	while (ofs <= max - search_len) {
 		if (!memcmp(rsrc + ofs, search, search_len))
 			return ofs;
 		ofs++;
@@ -68,7 +70,7 @@ static void patch_idle_time(uint8 *p, uint32 size, int n = 1)
 
 	static const uint8 dat[] = {0x70, 0x03, 0xa0, 0x9f};
 	uint32 base = find_rsrc_data(p, size, dat, sizeof(dat));
-	if (base) {
+	if (base >= 0x80) {
 		uint8 *pbase = p + base - 0x80;
 		static const uint8 dat2[] = {0x20, 0x78, 0x02, 0xb6, 0x41, 0xe8, 0x00, 0x80};
 		base = find_rsrc_data(pbase, 0x80, dat2, sizeof(dat2));
@@ -166,7 +168,8 @@ bool DottBlitOp(M68kRegisters *r, int i, uint32 pc)
 		a.y = (int16)ReadMacInt16(sp + 14);
 		a.src_map = ReadMacInt32(sp + 16);
 		a.key = (int16)ReadMacInt16(sp + 20);
-		dott_pixels[i] += (uint32)ReadMacInt16(a.src_map + 4) * ReadMacInt16(a.src_map + 6);
+		if (memmap_mac2host(a.src_map, 8))
+			dott_pixels[i] += (uint32)ReadMacInt16(a.src_map + 4) * ReadMacInt16(a.src_map + 6);
 		if (dott_blit_masked(&a)) {
 			dott_native++;
 			return true;
@@ -511,25 +514,30 @@ void CheckLoad(uint32 type, int16 id, uint8 *p, uint32 size)
 		D(bug(" thng -16563 found\n"));
 
 		// Set audio component flags (7.5, 7.6, 7.6.1, 8.0)
-		*(uint32 *)(p + componentFlags) = htonl(audio_component_flags);
-		D(bug("  patch 1 applied\n"));
+		if (size >= (uint32)(componentFlags + 4)) {
+			uint32 be_flags = htonl(audio_component_flags);
+			memcpy(p + componentFlags, &be_flags, 4);
+			D(bug("  patch 1 applied\n"));
+		}
 
 	} else if (type == FOURCC('s','i','f','t') && id == -16563) {
 		D(bug(" sift -16563 found\n"));
 
 		// Replace audio component (7.5, 7.6, 7.6.1, 8.0)
-		p16 = (uint16 *)p;
-		*p16++ = htons(0x4e56); *p16++ = htons(0x0000);	// link		a6,#0
-		*p16++ = htons(0x48e7); *p16++ = htons(0x8018);	// movem.l	d0/a3-a4,-(sp)
-		*p16++ = htons(0x266e); *p16++ = htons(0x000c);	// movea.l	12(a6),a3
-		*p16++ = htons(0x286e); *p16++ = htons(0x0008);	// movea.l	8(a6),a4
-		*p16++ = htons(M68K_EMUL_OP_AUDIO);
-		*p16++ = htons(0x2d40); *p16++ = htons(0x0010);	// move.l	d0,16(a6)
-		*p16++ = htons(0x4cdf); *p16++ = htons(0x1801);	// movem.l	(sp)+,d0/a3-a4
-		*p16++ = htons(0x4e5e);							// unlk		a6
-		*p16++ = htons(0x4e74); *p16++ = htons(0x0008);	// rtd		#8
-		FlushCodeCache(p, 32);
-		D(bug("  patch 1 applied\n"));
+		if (size >= 32) {
+			p16 = (uint16 *)p;
+			*p16++ = htons(0x4e56); *p16++ = htons(0x0000);	// link		a6,#0
+			*p16++ = htons(0x48e7); *p16++ = htons(0x8018);	// movem.l	d0/a3-a4,-(sp)
+			*p16++ = htons(0x266e); *p16++ = htons(0x000c);	// movea.l	12(a6),a3
+			*p16++ = htons(0x286e); *p16++ = htons(0x0008);	// movea.l	8(a6),a4
+			*p16++ = htons(M68K_EMUL_OP_AUDIO);
+			*p16++ = htons(0x2d40); *p16++ = htons(0x0010);	// move.l	d0,16(a6)
+			*p16++ = htons(0x4cdf); *p16++ = htons(0x1801);	// movem.l	(sp)+,d0/a3-a4
+			*p16++ = htons(0x4e5e);							// unlk		a6
+			*p16++ = htons(0x4e74); *p16++ = htons(0x0008);	// rtd		#8
+			FlushCodeCache(p, 32);
+			D(bug("  patch 1 applied\n"));
+		}
 
 	} else if (type == FOURCC('i','n','s','t') && id == -19069) {
 		D(bug(" inst -19069 found\n"));
@@ -561,12 +569,14 @@ void CheckLoad(uint32 type, int16 id, uint8 *p, uint32 size)
 		D(bug(" ltlk 0 found\n"));
 
 		// Disable LocalTalk (7.0.1, 7.5, 7.6, 7.6.1, 8.0)
-		p16 = (uint16 *)p;
-		*p16++ = htons(M68K_JMP_A0);
-		*p16++ = htons(0x7000);
-		*p16 = htons(M68K_RTS);
-		FlushCodeCache(p, 6);
-		D(bug("  patch 1 applied\n"));
+		if (size >= 6) {
+			p16 = (uint16 *)p;
+			*p16++ = htons(M68K_JMP_A0);
+			*p16++ = htons(0x7000);
+			*p16 = htons(M68K_RTS);
+			FlushCodeCache(p, 6);
+			D(bug("  patch 1 applied\n"));
+		}
 
 	} else if (type == FOURCC('D','R','V','R') && id == 41) {
 		D(bug(" DRVR 41 found\n"));

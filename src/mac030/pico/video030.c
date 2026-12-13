@@ -97,6 +97,8 @@ void __not_in_flash_func(video030_fill)(const uint8_t *fb)
 {
 	static int32_t next;
 	static bool started;
+	if (!commands)
+		return;
 	int32_t pos = video030_pos();
 	/* Start at the DMA, and after the frame counter wraps */
 	if (!started || next > pos + RING) {

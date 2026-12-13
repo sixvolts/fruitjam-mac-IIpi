@@ -82,9 +82,9 @@ struct prefs_desc {
 };
 
 // List of common preferences items (those which exist on all platforms)
-extern prefs_desc common_prefs_items[];
+extern const prefs_desc common_prefs_items[];
 
 // List of platform-specific preferences items
-extern prefs_desc platform_prefs_items[];
+extern const prefs_desc platform_prefs_items[];
 
 #endif

@@ -45,6 +45,9 @@ using std::vector;
 #include "sys.h"
 #include "prefs.h"
 #include "cdrom.h"
+#if MAC030
+#include "memmap.h"
+#endif
 
 #define DEBUG 0
 #include "debug.h"
@@ -178,13 +181,15 @@ static drive_vec::iterator get_drive_info(int num, uint16 driverRefNum)
 			return info;
 		}
 	}
-	// no match by drive num, try driver
-	for (info = drives.begin(); info != end; ++info) {
-		if (driverRefNum == info->driver_reference_number) {
-			return info;
+	// no match by drive num, try driver (only when caller passed drive 0)
+	if (num == 0) {
+		for (info = drives.begin(); info != end; ++info) {
+			if (driverRefNum == info->driver_reference_number) {
+				return info;
+			}
 		}
 	}
-	return info;
+	return drives.end();
 }
 
 
@@ -219,8 +224,9 @@ static void find_hfs_partition(cdrom_drive_info &info)
 			continue;
 		
 		// Partition map block found, Apple HFS partition?
-		if (strcmp((char *)(map + 48), "Apple_HFS") == 0) {
-			info.start_byte = (loff_t)((map[8] << 24) | (map[9] << 16) | (map[10] << 8) | map[11]) << blk_shift;
+		if (strncmp((char *)(map + 48), "Apple_HFS", 32) == 0) {
+			uint32 start_blk = ((uint32)map[8] << 24) | ((uint32)map[9] << 16) | ((uint32)map[10] << 8) | map[11];
+			info.start_byte = (loff_t)start_blk << blk_shift;
 #if DEBUG
 			uint32 num_blocks = (map[12] << 24) | (map[13] << 16) | (map[14] << 8) | map[15];
 			D(bug(" HFS partition found at %d, %d blocks\n", info.start_byte, num_blocks));
@@ -459,13 +465,15 @@ uint16 InsertNewDriverUnit(uint32 handle) {
 
 	uint16 unitEntryCount = ReadMacInt16(0x1d2);
 	uint32 unitTableAddr = ReadMacInt32(0x11c);
-	for (uint16 unitNum = unitEntryCount - 1; unitNum >= minUnitEntryToUse; unitNum-- ) {
-		uint32 unitEntryAddr = unitTableAddr + 4 * unitNum;
-		if (ReadMacInt32(unitEntryAddr) == 0) {
-			// found a spot
-			WriteMacInt32(unitEntryAddr, handle);
-			uint16 refNum = ~unitNum;
-			return refNum;
+	if (unitEntryCount > minUnitEntryToUse) {
+		for (uint16 unitNum = unitEntryCount - 1; unitNum >= minUnitEntryToUse; unitNum-- ) {
+			uint32 unitEntryAddr = unitTableAddr + 4 * unitNum;
+			if (ReadMacInt32(unitEntryAddr) == 0) {
+				// found a spot
+				WriteMacInt32(unitEntryAddr, handle);
+				uint16 refNum = ~unitNum;
+				return refNum;
+			}
 		}
 	}
 
@@ -495,7 +503,7 @@ uint16 InsertNewDriverUnit(uint32 handle) {
 
 	// Write in our new entry
 	uint16 unitNum = newUnitEntryCount - 1;
-	uint32 unitEntryAddr = unitTableAddr + 4 * unitNum;
+	uint32 unitEntryAddr = newUnitTableAddr + 4 * unitNum;
 	WriteMacInt32(unitEntryAddr, handle);
 	uint16 refNum = ~unitNum;
 
@@ -607,32 +615,34 @@ int16 CDROMPrime(uint32 pb, uint32 dce)
 		return offLinErr;
 	
 	// Get parameters
-	void *buffer = Mac2HostAddr(ReadMacInt32(pb + ioBuffer));
+	if ((ReadMacInt16(pb + ioTrap) & 0xff) != aRdCmd)
+		return wPrErr;
+	uint32 mac_buf = ReadMacInt32(pb + ioBuffer);
 	size_t length = ReadMacInt32(pb + ioReqCount);
 	loff_t position = ReadMacInt32(dce + dCtlPosition);
 	if ((length & (info->block_size - 1)) || (position & (info->block_size - 1)))
 		return paramErr;
+#if MAC030
+	void *buffer = memmap_mac2host_writable(mac_buf, length);
+	if (!buffer)
+		return paramErr;
+#else
+	void *buffer = Mac2HostAddr(mac_buf);
+#endif
 	info->twok_offset = (position + info->start_byte) & 0x7ff;
-	
-	size_t actual = 0;
-	if ((ReadMacInt16(pb + ioTrap) & 0xff) == aRdCmd) {
-		
-		// Read
-		actual = Sys_read(info->fh, buffer, position + info->start_byte, length);
-		if (actual != length) {
-			
-			// Read error, tried to read HFS root block?
-			if (length == 0x200 && position == 0x400) {
-				
-				// Yes, fake (otherwise audio CDs won't get mounted)
-				memset(buffer, 0, 0x200);
-				actual = 0x200;
-			} else {
-				return readErr;
-			}
+
+	size_t actual = Sys_read(info->fh, buffer, position + info->start_byte, length);
+	if (actual != length) {
+
+		// Read error, tried to read HFS root block?
+		if (length == 0x200 && position == 0x400) {
+
+			// Yes, fake (otherwise audio CDs won't get mounted)
+			memset(buffer, 0, 0x200);
+			actual = 0x200;
+		} else {
+			return readErr;
 		}
-	} else {
-		return wPrErr;
 	}
 	
 	// Update ParamBlock and DCE
@@ -688,7 +698,11 @@ int16 CDROMControl(uint32 pb, uint32 dce)
 		case 7:			// EjectTheDisc
 			D(bug("CDROMControl EjectTheDisc\n"));
 			if (ReadMacInt8(info->status + dsDiskInPlace) > 0) {
+#if MAC030
+				if (info->drop) {
+#else
 				if (info->drop || !SysIsFixedDisk(info->fh)) {
+#endif
 					SysAllowRemoval(info->fh);
 					SysEject(info->fh);
 					info->twok_offset = -1;
@@ -818,7 +832,7 @@ int16 CDROMControl(uint32 pb, uint32 dce)
 					
 					// Fill buffer
 					if (i != 804) {
-						while (buf_size > 0) {
+						while (buf_size >= 4 && i + 7 < 804) {
 							WriteMacInt8(buf, info->toc[i+1] & 0x0f); buf++;	// Control
 							WriteMacInt8(buf, bin2bcd[info->toc[i+5]]); buf++;	// M
 							WriteMacInt8(buf, bin2bcd[info->toc[i+6]]); buf++;	// S
@@ -867,7 +881,7 @@ int16 CDROMControl(uint32 pb, uint32 dce)
 					buf += 5; buf_size -= 5;
 					
 					// Fill buffer
-					while (i <= 804 && buf_size > 1) { // index 511 never used
+					while (i + 7 < 804 && buf_size >= 5) { // index 511 never used
 						// Lead out? then fill a2 and stop
 						if (info->toc[i+2] == 0xaa) {
 							// entry for point a2
@@ -1190,10 +1204,11 @@ int16 CDROMStatus(uint32 pb, uint32 dce)
 						//
 						// We'll use our drive num as a SCSI ID for display purposes
 						WriteMacInt16(pb + csParam + 4, (info->num & 0x1f) << 11);
-					}
-					else
+						WriteMacInt16(pb + csParam + 6, info->driver_reference_number);
+					} else {
 						WriteMacInt16(pb + csParam + 4, 0);
-					WriteMacInt16(pb + csParam + 6, info->driver_reference_number);
+						WriteMacInt16(pb + csParam + 6, CDROMRefNum);
+					}
 					break;
 				case FOURCC('w','i','d','e'):	// 64-bit access supported?
 					WriteMacInt16(pb + csParam + 4, 0);

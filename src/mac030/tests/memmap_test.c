@@ -18,12 +18,12 @@ int main(void)
 	CHECK(memmap_mac2host(ram_size, 1) == rom);
 	CHECK(memmap_mac2host(ram_size + rom_size - 1, 1) == rom + rom_size - 1);
 	CHECK(memmap_mac2host(ram_size + rom_size, 1) == NULL);	/* window past the ROM */
-	/* Only the middle 16KB of the 64KB scratch window is backed */
-	CHECK(MEMMAP_SCRATCH_SIZE == 0x4000u && MEMMAP_SCRATCH_WINDOW == 0x10000u);
-	CHECK(memmap_mac2host(ram_size + MEMMAP_ROM_WINDOW + 0x6000, 1) == scratch);
-	CHECK(memmap_mac2host(ram_size + MEMMAP_ROM_WINDOW + 0x9FFF, 1) == scratch + 0x3FFF);
-	CHECK(memmap_mac2host(ram_size + MEMMAP_ROM_WINDOW + 0x5FFF, 1) == NULL);
-	CHECK(memmap_mac2host(ram_size + MEMMAP_ROM_WINDOW + 0x9FFF, 2) == NULL);
+	/* Only the middle 4KB of the 64KB scratch window is backed */
+	CHECK(MEMMAP_SCRATCH_SIZE == 0x1000u && MEMMAP_SCRATCH_WINDOW == 0x10000u);
+	CHECK(memmap_mac2host(ram_size + MEMMAP_ROM_WINDOW + 0x7800, 1) == scratch);
+	CHECK(memmap_mac2host(ram_size + MEMMAP_ROM_WINDOW + 0x87FF, 1) == scratch + 0x0FFF);
+	CHECK(memmap_mac2host(ram_size + MEMMAP_ROM_WINDOW + 0x77FF, 1) == NULL);
+	CHECK(memmap_mac2host(ram_size + MEMMAP_ROM_WINDOW + 0x87FF, 2) == NULL);
 	CHECK(memmap_mac2host(ram_size + MEMMAP_ROM_WINDOW, 1) == NULL);
 	CHECK(memmap_mac2host(MEMMAP_FB_MAC, 1) == fb);
 	CHECK(memmap_mac2host(MEMMAP_FB_MAC + MEMMAP_FB_SIZE - 1, 1) == fb + MEMMAP_FB_SIZE - 1);
@@ -44,7 +44,7 @@ int main(void)
 	CHECK(memmap_host2mac(rom) == ram_size);
 	/* ScratchMem (the backing's center) keeps the Mac address PatchROM baked in */
 	CHECK(memmap_host2mac(scratch + MEMMAP_SCRATCH_SIZE / 2) == ram_size + 0x108000);
-	CHECK(memmap_host2mac(scratch) == ram_size + 0x106000);
+	CHECK(memmap_host2mac(scratch) == ram_size + 0x107800);
 	CHECK(memmap_host2mac(fb) == 0xA0000000u);
 	CHECK(memmap_host2mac(&local) == 0xFFFFFFFFu);
 

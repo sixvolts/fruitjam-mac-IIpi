@@ -195,7 +195,7 @@ m68k_op_cmp_16_di
 m68k_op_neg_8_d
 m68k_op_subq_16_a
 m68k_op_bls_8
-m68k_op_movec_32_rc
+m68k_op_bfextu_32_ai
 m68k_op_move_16_d_pcix
 m68k_op_move_16_tos_d
 m68k_op_clr_8_ai
@@ -212,7 +212,6 @@ m68k_op_clr_32_ai
 m68k_op_movea_32_pcix
 m68k_op_suba_32_di
 m68k_op_move_16_tos_pi
-m68k_op_movec_32_cr
 m68k_op_bgt_8
 m68k_op_bgt_16
 m68k_op_bcc_16

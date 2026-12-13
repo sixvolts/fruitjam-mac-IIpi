@@ -17,8 +17,13 @@ typedef struct {
  * just been received. */
 int     remote_bootsel_feed(remote_bootsel_matcher_t *m, char c);
 
-/* Read any pending UART input and reboot into BOOTSEL if the command
- * arrived.  Call often from a loop on core 0. */
+#include <stdbool.h>
+
+/* Read any pending UART input and request a safe reboot into BOOTSEL if the
+ * command arrived.  Call often from a loop on core 0. */
 void    remote_bootsel_poll(void);
+/* True once core 0 saw the command; core 1 flushes XPRAM/RTC and calls reboot_now. */
+bool    remote_bootsel_pending(void);
+void    remote_bootsel_reboot_now(void);
 
 #endif

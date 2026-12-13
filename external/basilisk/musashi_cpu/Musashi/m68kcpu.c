@@ -90,13 +90,18 @@ int  mac030_rom_blit_ok = 0;	/* set in Init680x0 when the IIsi ROM BitBlt srcCop
 int  mac030_rom_blit_unaligned_ok = 0;	/* set when the IIsi ROM unaligned srcCopy loop matches */
 
 #if MAC030
+/* Safe big-endian ILLEGAL (0x4AFC) target for unmapped guest PCs on RP2350 */
+const uint16 mac030_bad_pc_insn[2] = { 0xfc4au, 0xfc4au };
+
+typedef uint32 mac030_u32_alias __attribute__((__may_alias__, __aligned__(4)));
+
 /* SRAM 32-bit copy (non-overlapping, n_bytes multiple of 4) so CopyBits
  * stays in SRAM instead of jumping to Flash memcpy. */
 void MAC030_FAST(mac030_copy32_sram)(unsigned char *dst, const unsigned char *src, uint32 n_bytes)
 {
 	if ((((uintptr_t)dst | (uintptr_t)src) & 3u) == 0) {
-		uint32 *d = (uint32 *)dst;
-		const uint32 *s = (const uint32 *)src;
+		mac030_u32_alias *d = (mac030_u32_alias *)dst;
+		const mac030_u32_alias *s = (const mac030_u32_alias *)src;
 		uint32 n = n_bytes >> 2;
 		while (n >= 4u) {
 			uint32 w0 = s[0], w1 = s[1], w2 = s[2], w3 = s[3];

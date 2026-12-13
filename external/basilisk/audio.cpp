@@ -64,6 +64,8 @@ int SoundInGain = 65536; // FIXED 4-byte from 0.5 to 1.5; this is middle value (
 void AudioReset(void)
 {
 	audio_data = 0;
+	open_count = 0;
+	AudioAvailable = false;
 	// mac030: the old System's mixer and sources went with it; keeping them
 	// had the audio interrupt call the dead mixer after a Restart
 	AudioStatus.mixer = 0;

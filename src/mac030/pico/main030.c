@@ -71,7 +71,17 @@ static unsigned heap_free_kb(void)
 
 /* ---- hooks the CPU glue calls (src/mac030/clock.h, platform.cpp) ---- */
 uint64_t __not_in_flash_func(mac030_now_us)(void) { return time_us_64(); }
-void mac030_on_60hz(void) { mac030_input_poll(); }
+void mac030_on_60hz(void)
+{
+#if REMOTE_BOOTSEL
+	if (remote_bootsel_pending()) {
+		mac030_xpram_poll();
+		mac030_rtc_flush();
+		remote_bootsel_reboot_now();
+	}
+#endif
+	mac030_input_poll();
+}
 
 void mac030_on_1hz(void)
 {
@@ -107,6 +117,7 @@ static void __attribute__((noreturn)) show_and_wait(const char *text, const char
 {
 	bool on_core0 = get_core_num() == 0;
 	mac030_msg_show(mac030_video_fb(), text, button);
+	__dmb();
 	mac030_video_live = true;
 	while (!kbd_queue_empty())
 		kbd_queue_pop();
@@ -175,6 +186,10 @@ static bool mount_sd(void)
 
 static void core1_main(void)
 {
+	/* Trap Core 1 stack overflow cleanly via Cortex-M33 MSPLIM */
+	extern char __StackOneBottom;
+	__asm volatile("msr msplim, %0" :: "r"(&__StackOneBottom));
+
 	printf("mac030: 68030 with %u MB of RAM (PSRAM %u MB)\n", (unsigned)MAC030_RAM_MB,
 	       (unsigned)(_psram_size >> 20));
 	if (_psram_size < RAM_SIZE)
@@ -197,10 +212,11 @@ static void core1_main(void)
 		stop("No disk images. Put hd.img, a System 7.5.3 disk, in the mac030 folder on the SD card.");
 	if (!mac030_boot(PSRAM_CACHED, RAM_SIZE, hdr, rom))
 		stop("The emulator's start-up failed; its debug output (pin A4, 115200 baud) says why.");
+	__dmb();
 	mac030_video_live = true;
 	printf("mac030: heap free %u KB\n", heap_free_kb());
-	/* Core 1 (the 68030) wins bus contention, alongside video's DMA */
-	bus_ctrl_hw->priority |= BUSCTRL_BUS_PRIORITY_PROC1_BITS;
+	/* Leave bus_ctrl_hw->priority at DMA_W | DMA_R | PROC0 (set by video030_init)
+	 * so real-time HSTX DMA and Core 0 scan-out always beat Core 1 PSRAM bursts. */
 	printf("mac030: starting the 68030\n");
 	mac030_run();
 }
@@ -228,10 +244,11 @@ void tusb_time_delay_ms_api(uint32_t ms)
  * and shows the "emulator stopped" screen.  A fault on core 0 reboots. */
 static volatile uint32_t core1_fault_pc;	/* 0: none */
 
-void __attribute__((used)) mac030_hardfault(uint32_t *frame)
+void __not_in_flash_func(mac030_hardfault)(uint32_t *frame) __attribute__((used));
+void __not_in_flash_func(mac030_hardfault)(uint32_t *frame)
 {
 	if (get_core_num() == 1) {
-		core1_fault_pc = frame[6] | 1;	/* stacked PC; never 0 */
+		core1_fault_pc = frame[6] ? frame[6] : 1u;	/* stacked PC; never 0 */
 		__dmb();
 		__sev();
 		for (;;)
@@ -242,7 +259,7 @@ void __attribute__((used)) mac030_hardfault(uint32_t *frame)
 		;
 }
 
-void __attribute__((naked)) isr_hardfault(void)
+void __attribute__((naked, section(".time_critical.isr_hardfault"))) isr_hardfault(void)
 {
 	__asm volatile(
 		"tst lr, #4\n"
@@ -297,6 +314,10 @@ static bool __not_in_flash_func(wake_cb)(repeating_timer_t *t)
 
 int main(void)
 {
+	/* Trap Core 0 stack overflow cleanly via Cortex-M33 MSPLIM */
+	extern char __StackBottom;
+	__asm volatile("msr msplim, %0" :: "r"(&__StackBottom));
+
 	setup_psram();
 #if MAC030_288MHZ
 	overclock(CLK_SYS_288MHZ);

@@ -84,6 +84,7 @@ void hid_log_drain(void)
         while (hid_log_tail != hid_log_head) {
                 __dmb();
                 fputs(hid_log_buf[hid_log_tail % HID_LOG_LINES], stdout);
+                __dmb();
                 hid_log_tail++;
         }
 }
@@ -91,9 +92,10 @@ void hid_log_drain(void)
 const int hid_interfaces = CFG_TUH_HID;
 
 static void process_kbd_report(uint8_t dev_addr, uint8_t instance, hid_keyboard_report_t const *report);
-static void process_mouse_report(hid_mouse_report_t const * report);
+static void process_mouse_report(uint8_t dev_addr, uint8_t instance, hid_mouse_report_t const * report);
 static void process_generic_report(uint8_t dev_addr, uint8_t instance, uint8_t const* report, uint16_t len);
 static void kbd_unplugged(uint8_t dev_addr, uint8_t instance);
+static void mouse_unplugged(uint8_t dev_addr, uint8_t instance);
 
 void hid_app_task(void)
 {
@@ -117,11 +119,12 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const* desc_re
         const char* protocol_str[] = { "None", "Keyboard", "Mouse" };
         uint8_t const itf_protocol = tuh_hid_interface_protocol(dev_addr, instance);
 
-        HID_PRINTF("HID Interface Protocol = %s\r\n", protocol_str[itf_protocol]);
+        HID_PRINTF("HID Interface Protocol = %s\r\n",
+                   itf_protocol < 3 ? protocol_str[itf_protocol] : "Unknown");
 
         // By default host stack will use activate boot protocol on supported interface.
         // Therefore for this simple example, we only need to parse generic report descriptor (with built-in parser)
-        if ( itf_protocol == HID_ITF_PROTOCOL_NONE )
+        if ( itf_protocol == HID_ITF_PROTOCOL_NONE && instance < CFG_TUH_HID )
         {
                 hid_info[instance].report_count = tuh_hid_parse_report_descriptor(hid_info[instance].report_info, MAX_REPORT, desc_report, desc_len);
                 HID_PRINTF("HID has %u reports \r\n", hid_info[instance].report_count);
@@ -140,6 +143,7 @@ void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance)
 {
         HID_PRINTF("HID device address = %d, instance = %d is unmounted\r\n", dev_addr, instance);
         kbd_unplugged(dev_addr, instance);
+        mouse_unplugged(dev_addr, instance);
 }
 
 // Invoked when received report from device via interrupt endpoint
@@ -172,7 +176,7 @@ void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t instance, uint8_t cons
         case HID_ITF_PROTOCOL_MOUSE:
                 TU_LOG2("HID receive boot mouse report\r\n");
                 if (len >= 3)   /* buttons, x, y */
-                        process_mouse_report( (hid_mouse_report_t const*) report );
+                        process_mouse_report(dev_addr, instance, (hid_mouse_report_t const*) report);
                 break;
 
         default:
@@ -241,19 +245,95 @@ static void kbd_unplugged(uint8_t dev_addr, uint8_t instance)
 // Mouse
 //--------------------------------------------------------------------+
 
-/* Read by core 1 (src/mac030/input.cpp); written only here, on core 0 */
-volatile int cursor_x = 0;
-volatile int cursor_y = 0;
+/* Read by core 1 (src/mac030/input.cpp); written only here, on core 0.
+ * cursor_x/y wrap as uint32_t; button transitions are queued in a lock-free
+ * ring so quick clicks or clicks during SD I/O stalls are never dropped. */
+volatile uint32_t cursor_x = 0;
+volatile uint32_t cursor_y = 0;
 volatile int cursor_button = 0;
 
+enum { BTN_Q_SIZE = 32, BTN_Q_MASK = BTN_Q_SIZE - 1 };
+static uint8_t btn_q[BTN_Q_SIZE];
+static unsigned int btn_q_prod, btn_q_cons;
 
-static void process_mouse_report(hid_mouse_report_t const * report)
+static void btn_q_push(bool down)
+{
+        unsigned int next = (btn_q_prod + 1) & BTN_Q_MASK;
+        if (next == __atomic_load_n(&btn_q_cons, __ATOMIC_ACQUIRE))
+                return;
+        btn_q[btn_q_prod] = down ? 1 : 0;
+        __atomic_store_n(&btn_q_prod, next, __ATOMIC_RELEASE);
+}
+
+bool hid_mouse_button_pop(bool *down)
+{
+        unsigned int prod = __atomic_load_n(&btn_q_prod, __ATOMIC_ACQUIRE);
+        unsigned int cons = __atomic_load_n(&btn_q_cons, __ATOMIC_RELAXED);
+        if (prod == cons)
+                return false;
+        *down = btn_q[cons] != 0;
+        __atomic_store_n(&btn_q_cons, (cons + 1) & BTN_Q_MASK, __ATOMIC_RELEASE);
+        return true;
+}
+
+#define MOUSE_SLOTS 4
+static struct {
+        bool used;
+        uint8_t dev_addr, instance;
+        bool down;
+} mice[MOUSE_SLOTS];
+
+static void update_mouse_button(void)
+{
+        int any = 0;
+        for (int i = 0; i < MOUSE_SLOTS; i++)
+                if (mice[i].used && mice[i].down)
+                        any = 1;
+        if (any != cursor_button) {
+                cursor_button = any;
+                btn_q_push(any != 0);
+        }
+}
+
+static void process_mouse_report(uint8_t dev_addr, uint8_t instance, hid_mouse_report_t const * report)
 {
         /* Either button clicks, and the whole movement goes to the Mac,
          * whose Mouse control panel sets the tracking speed */
-        cursor_button = !!(report->buttons & (MOUSE_BUTTON_LEFT | MOUSE_BUTTON_RIGHT));
-        cursor_x += report->x;
-        cursor_y += report->y;
+        bool down = (report->buttons & (MOUSE_BUTTON_LEFT | MOUSE_BUTTON_RIGHT)) != 0;
+        int slot = -1, free_slot = -1;
+        for (int i = 0; i < MOUSE_SLOTS; i++) {
+                if (mice[i].used && mice[i].dev_addr == dev_addr && mice[i].instance == instance) {
+                        slot = i;
+                        break;
+                }
+                if (!mice[i].used && free_slot < 0)
+                        free_slot = i;
+        }
+        if (slot < 0 && free_slot >= 0) {
+                slot = free_slot;
+                mice[slot].used = true;
+                mice[slot].dev_addr = dev_addr;
+                mice[slot].instance = instance;
+        }
+        if (slot >= 0) {
+                mice[slot].down = down;
+                update_mouse_button();
+        } else if ((int)down != cursor_button) {
+                cursor_button = down ? 1 : 0;
+                btn_q_push(down);
+        }
+        cursor_x = cursor_x + (uint32_t)(int32_t)report->x;
+        cursor_y = cursor_y + (uint32_t)(int32_t)report->y;
+}
+
+static void mouse_unplugged(uint8_t dev_addr, uint8_t instance)
+{
+        for (int i = 0; i < MOUSE_SLOTS; i++)
+                if (mice[i].used && mice[i].dev_addr == dev_addr && mice[i].instance == instance) {
+                        mice[i].used = false;
+                        mice[i].down = false;
+                }
+        update_mouse_button();
 }
 
 //--------------------------------------------------------------------+
@@ -261,7 +341,7 @@ static void process_mouse_report(hid_mouse_report_t const * report)
 //--------------------------------------------------------------------+
 static void process_generic_report(uint8_t dev_addr, uint8_t instance, uint8_t const* report, uint16_t len)
 {
-        if (len == 0)
+        if (len == 0 || instance >= CFG_TUH_HID)
                 return;
 
         uint8_t const rpt_count = hid_info[instance].report_count;
@@ -319,7 +399,7 @@ static void process_generic_report(uint8_t dev_addr, uint8_t instance, uint8_t c
                         TU_LOG1("HID receive mouse report\r\n");
                         // Assume mouse follow boot report layout
                         if (len >= 3)   /* buttons, x, y */
-                                process_mouse_report( (hid_mouse_report_t const*) report );
+                                process_mouse_report(dev_addr, instance, (hid_mouse_report_t const*) report);
                         break;
 
                 default: break;

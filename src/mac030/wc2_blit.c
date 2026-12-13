@@ -24,11 +24,11 @@ static int span_2d(uint32_t mac, uint32_t w, uint32_t h, int32_t stride,
 		return 0;
 	uint8_t *p0 = span(mac, w);
 	uint8_t *p1 = span((uint32_t)last, w);
-	if (!p0 || !p1 || (intptr_t)(p1 - p0) != (intptr_t)(last - (int64_t)mac))
+	if (!p0 || !p1 || (intptr_t)((uintptr_t)p1 - (uintptr_t)p0) != (intptr_t)(last - (int64_t)mac))
 		return 0;
 	*out_base = p0;
-	*out_lo = p0 < p1 ? p0 : p1;
-	*out_hi = (p0 > p1 ? p0 : p1) + w;
+	*out_lo = (uintptr_t)p0 < (uintptr_t)p1 ? p0 : p1;
+	*out_hi = ((uintptr_t)p0 > (uintptr_t)p1 ? p0 : p1) + w;
 	return 1;
 }
 
@@ -48,7 +48,7 @@ int wc2_rect_copy(uint32_t src, uint32_t dst, uint32_t w, uint32_t h,
 	if (!span_2d(src, w, h, (int32_t)s_stride, &s, &s_lo, &s_hi) ||
 	    !span_2d(dst, w, h, (int32_t)d_stride, &d, &d_lo, &d_hi))
 		return 0;
-	if (s_lo < d_hi && d_lo < s_hi)
+	if ((uintptr_t)s_lo < (uintptr_t)d_hi && (uintptr_t)d_lo < (uintptr_t)s_hi)
 		return 0;
 	for (uint32_t r = 0; r < h; r++, s += s_stride, d += d_stride)
 		memcpy(d, s, w);
@@ -71,7 +71,7 @@ int wc2_masked_copy(uint32_t src, uint32_t dst, uint32_t w, uint32_t h,
 	if (!span_2d(src, w, h, (int32_t)s_stride, &s, &s_lo, &s_hi) ||
 	    !span_2d(dst, w, h, (int32_t)d_stride, &d, &d_lo, &d_hi))
 		return 0;
-	if (s_lo < d_hi && d_lo < s_hi)
+	if ((uintptr_t)s_lo < (uintptr_t)d_hi && (uintptr_t)d_lo < (uintptr_t)s_hi)
 		return 0;
 	for (uint32_t r = 0; r < h; r++, s += s_stride, d += d_stride) {
 		for (uint32_t x = 0; x < w; x++) {
@@ -87,30 +87,29 @@ int wc2_viewport_copy(uint32_t src_off, uint32_t src, uint32_t dst,
 		      uint32_t w, uint16_t h)
 {
 	const uint32_t ring_sz = 0x40000u;
-	if (h == 0 || w < 16u || (w & 15u) != 0 || w > ring_sz)
+	const uint32_t row_stride = 0x200u;
+	if (h == 0 || w < 16u || (w & 15u) != 0 || w > row_stride)
 		return 0;
-	if (src_off > ring_sz || src < src_off)
+	if (src_off >= ring_sz || src < src_off)
 		return 0;
 	uint32_t ring_base = src - src_off;
 	uint8_t *ring = span(ring_base, ring_sz);
 	uint64_t dlen = (uint64_t)(h - 1u) * 640u + w;
 	uint8_t *d = span(dst, dlen);
-	if (!ring || !d || (ring < d + dlen && d < ring + ring_sz))
+	if (!ring || !d ||
+	    ((uintptr_t)ring < (uintptr_t)d + dlen && (uintptr_t)d < (uintptr_t)ring + ring_sz))
 		return 0;
 
 	uint32_t off = src_off;
 	for (uint32_t r = 0; r < h; r++, d += 640u) {
-		if (off >= ring_sz)
-			off -= ring_sz;
 		if (off + w <= ring_sz) {
 			memcpy(d, ring + off, w);
 		} else {
 			uint32_t n1 = ring_sz - off;
 			memcpy(d, ring + off, n1);
 			memcpy(d + n1, ring, w - n1);
-			off -= ring_sz;
 		}
-		off += 0x200u;
+		off = (off + row_stride) & (ring_sz - 1u);
 	}
 	return 1;
 }
@@ -135,7 +134,7 @@ int wc2_masked_tile(uint32_t tiles_base, uint16_t tile, uint32_t dst)
 		return 0;	/* let 68k handle rare flip modes 1/3 */
 	uint8_t *s = span(tiles_base + (idx << 8), 1024u);
 	uint8_t *d = span(dst, 31u * 640u + 32u);
-	if (!s || !d || (s < d + 31u * 640u + 32u && d < s + 1024u))
+	if (!s || !d || ((uintptr_t)s < (uintptr_t)d + 31u * 640u + 32u && (uintptr_t)d < (uintptr_t)s + 1024u))
 		return 0;
 	if (flip == 0) {
 		for (int y = 0; y < 32; y++, s += 32, d += 640) {

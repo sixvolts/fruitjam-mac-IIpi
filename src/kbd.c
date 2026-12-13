@@ -98,19 +98,40 @@ void            kbd_report(kbd_report_state_t *s, uint8_t modifier, const uint8_
         /* ErrorRollOver, POSTFail, ErrorUndefined: not a key state */
         if (keys[0] >= 0x01 && keys[0] <= 0x03)
                 return;
-        for (int i = 0; i < 6; i++) {
-                if (keys[i] && !key_in(s->keys, keys[i]))
-                        kbd_queue_push(keys[i], true);
-                if (s->keys[i] && !key_in(keys, s->keys[i]))
-                        kbd_queue_push(s->keys[i], false);
-        }
-        uint8_t changed = modifier ^ s->modifier;
+
+        /* 1. Modifier presses before keydowns so Cmd+Q / Shift+A in the same
+         *    USB report arrives in order; only record events that fit in the queue. */
+        uint8_t mod_down = modifier & (uint8_t)~s->modifier;
         for (int i = 0; i < 8; i++)
-                if (changed & (1u << i))
-                        kbd_queue_push(0xE0 + i, (modifier >> i) & 1);
-        s->modifier = modifier;
-        for (int i = 0; i < 6; i++)
-                s->keys[i] = keys[i];
+                if (mod_down & (1u << i))
+                        if (kbd_queue_push((uint8_t)(0xE0 + i), true))
+                                s->modifier |= (uint8_t)(1u << i);
+
+        /* 2. Key releases: keep any unreleased key in s->keys if the queue is full */
+        for (int i = 0; i < 6; i++) {
+                if (s->keys[i] && !key_in(keys, s->keys[i])) {
+                        if (kbd_queue_push(s->keys[i], false))
+                                s->keys[i] = 0;
+                }
+        }
+
+        /* 3. Key presses: insert into free slots in s->keys only when pushed */
+        for (int i = 0; i < 6; i++) {
+                if (keys[i] && !key_in(s->keys, keys[i])) {
+                        int free_slot = -1;
+                        for (int j = 0; j < 6; j++)
+                                if (s->keys[j] == 0) { free_slot = j; break; }
+                        if (free_slot >= 0 && kbd_queue_push(keys[i], true))
+                                s->keys[free_slot] = keys[i];
+                }
+        }
+
+        /* 4. Modifier releases after keyups */
+        uint8_t mod_up = s->modifier & (uint8_t)~modifier;
+        for (int i = 0; i < 8; i++)
+                if (mod_up & (1u << i))
+                        if (kbd_queue_push((uint8_t)(0xE0 + i), false))
+                                s->modifier &= (uint8_t)~(1u << i);
 }
 
 void            kbd_report_release_all(kbd_report_state_t *s)

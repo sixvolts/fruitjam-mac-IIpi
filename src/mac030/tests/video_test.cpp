@@ -79,6 +79,7 @@ int main(void)
 	uint8 *rom = (uint8 *)mmap(NULL, page, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
 	memset(rom, 0x11, page);
 	ROMBaseHost = rom;
+	ROMSize = (uint32)page;
 	mprotect(rom, page, PROT_READ);
 	mac030_rom_writable = false;
 	uint8 same[4] = {0x11, 0x11, 0x11, 0x11}, other[4] = {1, 2, 3, 4};
@@ -86,9 +87,11 @@ int main(void)
 	CHECK(!mac030_rom_write(16, other, 4));		/* changed but read-only: refused */
 	CHECK(rom[16] == 0x11);
 
-	/* A writable ROM (prep030) takes the change */
+	/* A writable ROM (prep030) takes the change, but rejects out-of-range offsets */
 	mprotect(rom, page, PROT_READ | PROT_WRITE);
 	mac030_rom_writable = true;
+	CHECK(!mac030_rom_write((uint32)page, other, 4));
+	CHECK(!mac030_rom_write(0xfffffff0u, other, 4));
 	CHECK(mac030_rom_write(16, other, 4));
 	CHECK(rom[16] == 1 && rom[19] == 4);
 	return CHECK_DONE("video_test");

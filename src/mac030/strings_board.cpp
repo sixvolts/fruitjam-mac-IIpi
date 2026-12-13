@@ -3,7 +3,7 @@
 #include "sysdeps.h"
 #include "user_strings.h"
 
-user_string_def platform_strings[] = {
+const user_string_def platform_strings[] = {
 	{-1, NULL}
 };
 
