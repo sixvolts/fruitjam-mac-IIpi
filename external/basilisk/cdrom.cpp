@@ -177,16 +177,21 @@ static drive_vec::iterator get_drive_info(int num, uint16 driverRefNum)
 {
 	drive_vec::iterator info, end = drives.end();
 	for (info = drives.begin(); info != end; ++info) {
+		if (info->num == num && info->driver_reference_number == driverRefNum) {
+			return info;
+		}
+	}
+	for (info = drives.begin(); info != end; ++info) {
 		if (info->num == num) {
 			return info;
 		}
 	}
-	// no match by drive num, try driver (only when caller passed drive 0)
-	if (num == 0) {
-		for (info = drives.begin(); info != end; ++info) {
-			if (driverRefNum == info->driver_reference_number) {
-				return info;
-			}
+	// No match by drive number — fall back to driver refNum.  Apple's
+	// .AppleCD callers (e.g. Warcraft II VerifyTheDisc / ReadTOC / Audio)
+	// commonly pass ioVRefNum = 0 or 1 with the volume's ioVDRefNum.
+	for (info = drives.begin(); info != end; ++info) {
+		if (driverRefNum == info->driver_reference_number) {
+			return info;
 		}
 	}
 	return drives.end();
