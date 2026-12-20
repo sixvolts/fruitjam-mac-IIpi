@@ -219,26 +219,29 @@ static void __not_in_flash_func(busy_wait_1_us)(void) {
 }
 
 static bool __no_inline_not_in_flash_func(connection_check)(root_port_t *port) {
+  /* USB 2.0 disconnect requires SE0 >= 2.5us; require 3 consecutive samples
+   * spaced 2us apart (>= 4us) instead of sub-microsecond tick-edge waits. */
   if (pio_usb_bus_get_line_state(port) == PORT_PIN_SE0) {
-    busy_wait_1_us();
-
+    busy_wait_us_32(2);
     if (pio_usb_bus_get_line_state(port) == PORT_PIN_SE0) {
-      busy_wait_1_us();
-      // device disconnect
-      port->connected = false;
-      port->suspended = true;
-      port->ints |= PIO_USB_INTS_DISCONNECT_BITS;
+      busy_wait_us_32(2);
+      if (pio_usb_bus_get_line_state(port) == PORT_PIN_SE0) {
+        // device disconnect
+        port->connected = false;
+        port->suspended = true;
+        port->ints |= PIO_USB_INTS_DISCONNECT_BITS;
 
-      // failed/retired all queuing transfer in this root
-      uint8_t root_idx = port - PIO_USB_ROOT_PORT(0);
-      for (int ep_idx = 0; ep_idx < PIO_USB_EP_POOL_CNT; ep_idx++) {
-        endpoint_t *ep = PIO_USB_ENDPOINT(ep_idx);
-        if ((ep->root_idx == root_idx) && ep->size && ep->has_transfer) {
-          pio_usb_ll_transfer_complete(ep, PIO_USB_INTS_ENDPOINT_ERROR_BITS);
+        // failed/retired all queuing transfer in this root
+        uint8_t root_idx = port - PIO_USB_ROOT_PORT(0);
+        for (int ep_idx = 0; ep_idx < PIO_USB_EP_POOL_CNT; ep_idx++) {
+          endpoint_t *ep = PIO_USB_ENDPOINT(ep_idx);
+          if ((ep->root_idx == root_idx) && ep->size && ep->has_transfer) {
+            pio_usb_ll_transfer_complete(ep, PIO_USB_INTS_ENDPOINT_ERROR_BITS);
+          }
         }
-      }
 
-      return false;
+        return false;
+      }
     }
   }
 
@@ -256,6 +259,16 @@ void __not_in_flash_func(pio_usb_host_frame)(void) {
   if (!timer_active) {
     return;
   }
+
+  uint32_t now_us = time_us_32();
+  static uint32_t last_frame_us;
+  if (last_frame_us) {
+    uint32_t gap = now_us - last_frame_us;
+    if (gap > pio_usb_diag.frame_gap_max_us) {
+      pio_usb_diag.frame_gap_max_us = gap;
+    }
+  }
+  last_frame_us = now_us;
 
   pio_port_t *pp = PIO_USB_PIO_PORT(0);
 
@@ -307,7 +320,7 @@ void __not_in_flash_func(pio_usb_host_frame)(void) {
             }
 
             if (is_periodic) {
-              ep->interval_counter = ep->interval - 1;
+              ep->interval_counter = ep->interval ? (uint8_t)(ep->interval - 1) : 0;
             }
           }
 
@@ -527,8 +540,17 @@ static int __no_inline_not_in_flash_func(usb_in_transaction)(pio_port_t *pp,
 
   if (receive_len >= 0) {
     if (receive_pid == expect_pid) {
-      memcpy(ep->app_buf, &pp->usb_rx_buffer[2], receive_len);
-      pio_usb_ll_transfer_continue(ep, receive_len);
+      uint16_t max_len = pio_usb_ll_get_transaction_len(ep);
+      if ((uint16_t)receive_len > max_len ||
+          (receive_len > 0 && ep->app_buf == NULL)) {
+        pio_usb_diag.rx_overflow++;
+        res = -1;
+      } else {
+        if (receive_len > 0) {
+          memcpy(ep->app_buf, &pp->usb_rx_buffer[2], (size_t)receive_len);
+        }
+        pio_usb_ll_transfer_continue(ep, (uint16_t)receive_len);
+      }
     } else {
       // DATA0/1 mismatched, 0 for re-try next frame
     }

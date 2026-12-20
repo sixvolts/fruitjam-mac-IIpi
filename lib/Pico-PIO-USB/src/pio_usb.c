@@ -64,13 +64,14 @@ volatile pio_usb_diag_t pio_usb_diag;
 static void __no_inline_not_in_flash_func(send_pre)(pio_port_t *pp) {
   // send PRE token in full-speed
   pp->low_speed = false;
+  pio_sm_set_enabled(pp->pio_usb_tx, pp->sm_tx, false);
   uint16_t instr = pp->fs_tx_pre_program->instructions[0];
   pp->pio_usb_tx->instr_mem[pp->offset_tx] = instr;
-
   SM_SET_CLKDIV(pp->pio_usb_tx, pp->sm_tx, pp->clk_div_fs_tx);
+  pio_sm_set_enabled(pp->pio_usb_tx, pp->sm_tx, true);
 
+  pp->pio_usb_tx->irq = IRQ_TX_ALL_MASK;       // clear complete flag before TX
   pio_sm_exec(pp->pio_usb_tx, pp->sm_tx, pp->tx_start_instr);
-  pp->pio_usb_tx->irq = IRQ_TX_ALL_MASK;       // clear complete flag
   dma_channel_transfer_from_buffer_now(pp->tx_ch, pre_encoded,
                                        sizeof(pre_encoded));
 
@@ -79,10 +80,13 @@ static void __no_inline_not_in_flash_func(send_pre)(pio_port_t *pp) {
   // Wait for complete transmission of the PRE packet. We don't want to
   // accidentally send trailing Ks in low speed mode due to an early start
   // instruction that re-enables the outputs.
-  uint32_t stall_mask = 1 << (PIO_FDEBUG_TXSTALL_LSB + pp->sm_tx);
+  uint32_t stall_mask = 1u << (PIO_FDEBUG_TXSTALL_LSB + pp->sm_tx);
   pp->pio_usb_tx->fdebug = stall_mask; // clear sticky stall mask bit
   TX_WAIT_US((pp->pio_usb_tx->fdebug & stall_mask) != 0, 100,
              pre_stall_timeout);
+  if (dma_channel_is_busy(pp->tx_ch)) {
+    dma_channel_abort(pp->tx_ch);
+  }
 
   // change bus speed to low-speed
   pp->low_speed = true;
@@ -91,10 +95,6 @@ static void __no_inline_not_in_flash_func(send_pre)(pio_port_t *pp) {
   pp->pio_usb_tx->instr_mem[pp->offset_tx] = instr;
   SM_SET_CLKDIV(pp->pio_usb_tx, pp->sm_tx, pp->clk_div_ls_tx);
   pio_sm_set_enabled(pp->pio_usb_tx, pp->sm_tx, true);
-
-  // pio_sm_clear_fifos(pp->pio_usb_tx, pp->sm_tx);
-  // pio_sm_exec(pp->pio_usb_tx, pp->sm_tx, pp->tx_start_instr);
-  // SM_SET_CLKDIV_MAXSPEED(pp->pio_usb_rx, pp->sm_rx);
 
   pio_sm_set_enabled(pp->pio_usb_rx, pp->sm_eop, false);
   SM_SET_CLKDIV(pp->pio_usb_rx, pp->sm_eop, pp->clk_div_ls_rx);
@@ -107,9 +107,14 @@ void __not_in_flash_func(pio_usb_bus_usb_transfer)(pio_port_t *pp,
     send_pre(pp);
   }
 
+  // Clear IRQ before starting TX/DMA; keep stock fast turnaround (*pc > COMP
+  // right after pindirs=0 so we never miss a 167ns FS hub reply), plus
+  // sticky TXSTALL fallback if an IRQ preempted past the 83ns PC=3 window.
+  uint32_t stall_mask = 1u << (PIO_FDEBUG_TXSTALL_LSB + pp->sm_tx);
+  pp->pio_usb_tx->irq = IRQ_TX_ALL_MASK;
   pio_sm_exec(pp->pio_usb_tx, pp->sm_tx, pp->tx_start_instr);
   dma_channel_transfer_from_buffer_now(pp->tx_ch, data, len);
-  pp->pio_usb_tx->irq = IRQ_TX_ALL_MASK; // clear complete flag
+  pp->pio_usb_tx->fdebug = stall_mask;
 
   io_ro_32 *pc = &pp->pio_usb_tx->sm[pp->sm_tx].addr;
   // The longest packet (64 bytes at low speed, bit-stuffed) takes about
@@ -117,7 +122,12 @@ void __not_in_flash_func(pio_usb_bus_usb_transfer)(pio_port_t *pp,
   TX_WAIT_US((pp->pio_usb_tx->irq & IRQ_TX_ALL_MASK) != 0, 1000,
              tx_eop_timeout);
   pp->pio_usb_tx->irq = IRQ_TX_ALL_MASK; // clear complete flag
-  TX_WAIT_US(*pc > PIO_USB_TX_ENCODED_DATA_COMP, 50, tx_done_timeout);
+  TX_WAIT_US(*pc > PIO_USB_TX_ENCODED_DATA_COMP ||
+             (pp->pio_usb_tx->fdebug & stall_mask) != 0,
+             50, tx_done_timeout);
+  if (dma_channel_is_busy(pp->tx_ch)) {
+    dma_channel_abort(pp->tx_ch);
+  }
 }
 
 void __no_inline_not_in_flash_func(pio_usb_bus_send_handshake)(
@@ -182,7 +192,7 @@ static uint8_t __no_inline_not_in_flash_func(pio_usb_bus_wait_packet)(pio_port_t
   // is less than a full microsecond. For example, a wait of 2 could actually be 1.1 microseconds.
   // We will use 3 us (24 bit time) for Full speed and 12us (18 bit time) for Lowspeed.
   uint32_t start = time_us_32();
-  uint32_t timeout = pp->low_speed ? 12 : 3;
+  uint32_t timeout = pp->low_speed ? 14 : 4;
   while (time_us_32() - start <= timeout) {
     if ((pp->pio_usb_rx->irq & IRQ_RX_START_MASK) != 0) {
       break;
@@ -202,9 +212,13 @@ static uint8_t __no_inline_not_in_flash_func(pio_usb_bus_wait_packet)(pio_port_t
   while (time_us_32() - start <= 7) {
     if (pio_sm_get_rx_fifo_level(pp->pio_usb_rx, pp->sm_rx)) {
       uint8_t data = pio_sm_get(pp->pio_usb_rx, pp->sm_rx) >> 24;
-      if (idx < rx_buf_len) {
-        pp->usb_rx_buffer[idx] = data;
+      if (idx >= (int16_t)rx_buf_len) {
+        pio_usb_diag.rx_overflow++;
+        pp->usb_rx_buffer[0] = 0;
+        pp->usb_rx_buffer[1] = 0;
+        return 0;
       }
+      pp->usb_rx_buffer[idx] = data;
       start = time_us_32();
 
       if (idx >= 2) {
@@ -224,10 +238,12 @@ static uint8_t __no_inline_not_in_flash_func(pio_usb_bus_wait_packet)(pio_port_t
   }
 
   if (idx >= 4 && !crc_match) {
-    // CRC failed, discard the packet.
+    // CRC failed, discard the packet and clear stale PID.
+    pp->usb_rx_buffer[0] = 0;
+    pp->usb_rx_buffer[1] = 0;
     return 0;
   }
-  return idx;
+  return (uint8_t)idx;
 }
 
 uint8_t __no_inline_not_in_flash_func(pio_usb_bus_wait_handshake)(pio_port_t* pp) {

@@ -13,10 +13,15 @@
 #include "hardware/sync.h"
 #include "hardware/vreg.h"
 
-// Flash (QMI M0) timing once the system clock is up: 132MHz SCK at
-// 264MHz, 66MHz at 132MHz.  Override with -DFLASH_CLKDIV / -DFLASH_RXDELAY.
+// Flash (QMI M0) timing once the system clock is up: 96MHz SCK at 288MHz
+// (stays inside W25Q128JV's 133MHz rating with wide margin), 132MHz at 264MHz.
+// Override with -DFLASH_CLKDIV / -DFLASH_RXDELAY.
 #ifndef FLASH_CLKDIV
+#if MAC030_288MHZ
+#define FLASH_CLKDIV 3
+#else
 #define FLASH_CLKDIV 2
+#endif
 #endif
 
 #ifndef FLASH_RXDELAY

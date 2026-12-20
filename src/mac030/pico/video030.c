@@ -3,7 +3,6 @@
  * pico-examples-rp2350 DVI encoder, Scott Shawcroft for Adafruit, MIT); the
  * pixels are RGB565, two per 32-bit word, first pixel in the low half, and
  * active line r reads ring buffer r % MAC030_SCAN_RING. */
-#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include "pico/stdlib.h"
@@ -13,8 +12,8 @@
 #include "hardware/structs/bus_ctrl.h"
 #include "hardware/structs/hstx_ctrl.h"
 #include "hardware/structs/hstx_fifo.h"
+#include "hardware/structs/timer.h"
 #include "clocking.h"
-#include "gtf.h"
 #include "scan.h"
 #include "video030.h"
 
@@ -63,34 +62,63 @@ static uint32_t blank_active[] = {HSTX_CMD_RAW_REPEAT, SYNC_V1_H1};
  * to the next transfer. */
 #define LINE_WORDS (1 + W / 2 + HBLANK_WORDS)
 static uint32_t ring[RING][LINE_WORDS];
-static uint32_t *commands;
-static uint32_t active_pair;	/* command pair index of line 0 */
-static uint8_t pixel_ch, command_ch;
+typedef struct {
+	uint32_t read_addr;
+	uint32_t write_addr;
+	uint32_t transfer_count;
+	uint32_t ctrl_trig;
+} video_cmd_t;
+static video_cmd_t *commands;
+static uintptr_t commands_addr;
+static uint32_t active_pair;	/* command entry index of active line 0 */
+static uint8_t pixel_ch, command_ch, wrap_ch;
 static volatile uint32_t frames;
 volatile uint32_t video030_late;
+volatile uint32_t video030_fifo_empty;
+volatile uint32_t video030_frame_jitter_max_us;
 
 uint16_t *video030_line(uint32_t i) { return (uint16_t *)&ring[i % RING][1]; }
 
+/* The command list self-loops via wrap_ch -> command_ch with no CPU deadline;
+ * frame_irq only fires once per frame when wrap_ch reloads command_ch. */
 static void __not_in_flash_func(frame_irq)(void)
 {
-	dma_hw->intr = 1u << pixel_ch;
+	dma_hw->intr = 1u << wrap_ch;
+	if (hstx_fifo_hw->stat & HSTX_FIFO_STAT_EMPTY_BITS)
+		video030_fifo_empty++;
+	uint32_t now = timer_hw->timerawl;
+	static uint32_t last_frame_us;
+	if (last_frame_us) {
+		int32_t dev = (int32_t)(now - last_frame_us) - 16667;
+		uint32_t adev = dev < 0 ? (uint32_t)(-dev) : (uint32_t)dev;
+		if (adev > video030_frame_jitter_max_us)
+			video030_frame_jitter_max_us = adev;
+	}
+	last_frame_us = now;
 	frames = (frames + 1) % FRAME_WRAP;
-	dma_hw->ch[command_ch].al3_read_addr_trig = (uintptr_t)commands;
 }
 
 int32_t __not_in_flash_func(video030_pos)(void)
 {
+	static int32_t last_pos;
 	uint32_t f, a;
 	do {
 		f = frames;
 		a = dma_hw->ch[command_ch].read_addr;
 	} while (f != frames);
-	/* The command channel has loaded pairs 0..p-1, so pair p-1 is running;
-	 * active line r is pair active_pair + r, so the first line not yet
-	 * being fetched is p - active_pair */
-	int32_t row = (int32_t)((a - (uintptr_t)commands) / 8) - (int32_t)active_pair;
+	/* The command channel has loaded entries 0..p-1, so entry p-1 is
+	 * running; active line r is entry active_pair + r, so the first line
+	 * not yet being fetched is p - active_pair. */
+	int32_t row = (int32_t)((a - (uintptr_t)commands) / sizeof(video_cmd_t)) - (int32_t)active_pair;
 	row = row < 0 ? 0 : row > H ? H : row;
-	return (int32_t)f * H + row;
+	int32_t pos = (int32_t)f * H + row;
+	/* During the ~32us between DMA wrap and line-0 frame_irq, row is 0
+	 * while frames has not incremented yet; clamp monotonically. */
+	if (pos < last_pos && last_pos - pos <= H)
+		pos = last_pos;
+	else
+		last_pos = pos;
+	return pos;
 }
 
 void __not_in_flash_func(video030_fill)(const uint8_t *fb)
@@ -119,13 +147,16 @@ void __not_in_flash_func(video030_fill)(const uint8_t *fb)
 
 void video030_init(void)
 {
-	gtf_mode_t mode;
-	gtf_calculate(&mode, W, H, 60);
-	hstx_clock_hz(rint(mode.pclk * 1000 * 1000 * 10));
+	/* Standard VESA DMT 640x480@60Hz (negative HSync/VSync):
+	 *   H: 640 active + 16 fp + 96 sync + 48 bp = 800 pixels
+	 *   V: 480 active + 10 fp +  2 sync + 33 bp = 525 lines
+	 *   pclk = 25.175 MHz nominal -> pll_sys = 126.0 MHz -> 25.200 MHz
+	 *   actual (60.00 Hz, inside DVI/HDMI >= 25.0 MHz spec). */
+	hstx_clock_hz(251750000u);
 
-	int v_total = mode.vfl, v_front = mode.vss - mode.vr;
-	int v_back = mode.vfl - mode.vse, v_sync = mode.vse - mode.vss;
-	int h_front = mode.hss - mode.hr, h_back = mode.hfl - mode.hse, h_sync = mode.hse - mode.hss;
+	const int h_front = 16, h_sync = 96, h_back = 48;
+	const int v_front = 10, v_sync = 2, v_back = 33;
+	const int v_total = H + v_front + v_sync + v_back;	/* 525 */
 
 	vblank_vsync_off[0] |= h_front;
 	vblank_vsync_off[2] |= h_sync;
@@ -147,18 +178,36 @@ void video030_init(void)
 		memcpy(&ring[i][1 + W / 2], hb, sizeof hb);
 	}
 
-	/* Each pair is (transfer count, read address), one per line; a final
-	 * null pair raises the frame IRQ.  Line order: vsync, back porch,
-	 * active, front porch, as video_hstx.c. */
-	size_t words = (size_t)(v_total + 1) * 2;
-	commands = (uint32_t *)malloc(words * sizeof(uint32_t));
+	/* Each entry configures all 4 base registers of pixel_ch (read_addr,
+	 * write_addr, transfer_count, ctrl_trig).  The final line chains to
+	 * wrap_ch (leaving DMA channel 2 free for PIO-USB), which reloads
+	 * command_ch.al3_read_addr_trig = commands and raises DMA_IRQ_2 once
+	 * per frame with zero CPU restart deadline and zero self-overwrite race. */
+	commands = (video_cmd_t *)malloc((size_t)v_total * sizeof(video_cmd_t));
 	if (!commands)
 		return;
-	pixel_ch = dma_claim_unused_channel(true);
-	command_ch = dma_claim_unused_channel(true);
+	commands_addr = (uintptr_t)commands;
+	pixel_ch = dma_claim_unused_channel(true);	/* 0 */
+	command_ch = dma_claim_unused_channel(true);	/* 1 */
+	wrap_ch = 3;	/* skip 2 (hardcoded PIO-USB tx_ch) */
+	dma_channel_claim(wrap_ch);
 
-	size_t w = 0;
-	active_pair = v_sync + v_back;
+	const uint32_t pixel_ctrl =
+		((uint32_t)command_ch << DMA_CH0_CTRL_TRIG_CHAIN_TO_LSB) |
+		(DREQ_HSTX << DMA_CH0_CTRL_TRIG_TREQ_SEL_LSB) |
+		DMA_CH0_CTRL_TRIG_IRQ_QUIET_BITS | DMA_CH0_CTRL_TRIG_INCR_READ_BITS |
+		DMA_CH0_CTRL_TRIG_EN_BITS | (DMA_SIZE_32 << DMA_CH0_CTRL_TRIG_DATA_SIZE_LSB) |
+		/* HSTX's FIFO holds only 16 RGB565 pixels (0.63us): serve video
+		 * before the other channels */
+		DMA_CH0_CTRL_TRIG_HIGH_PRIORITY_BITS;
+	const uint32_t pixel_ctrl_wrap =
+		((uint32_t)wrap_ch << DMA_CH0_CTRL_TRIG_CHAIN_TO_LSB) |
+		(DREQ_HSTX << DMA_CH0_CTRL_TRIG_TREQ_SEL_LSB) |
+		DMA_CH0_CTRL_TRIG_IRQ_QUIET_BITS | DMA_CH0_CTRL_TRIG_INCR_READ_BITS |
+		DMA_CH0_CTRL_TRIG_EN_BITS | (DMA_SIZE_32 << DMA_CH0_CTRL_TRIG_DATA_SIZE_LSB) |
+		DMA_CH0_CTRL_TRIG_HIGH_PRIORITY_BITS;
+
+	active_pair = (uint32_t)(v_sync + v_back);
 	for (int line = 0; line < v_total; line++) {
 		const uint32_t *list;
 		uint32_t n;
@@ -175,21 +224,11 @@ void video030_init(void)
 		} else {
 			list = vblank_vsync_off, n = count_of(vblank_vsync_off);
 		}
-		commands[w++] = n;
-		commands[w++] = (uintptr_t)list;
+		commands[line].read_addr = (uintptr_t)list;
+		commands[line].write_addr = (uintptr_t)&hstx_fifo_hw->fifo;
+		commands[line].transfer_count = n;
+		commands[line].ctrl_trig = (line == v_total - 1) ? pixel_ctrl_wrap : pixel_ctrl;
 	}
-	commands[w++] = 0;
-	commands[w++] = 0;
-
-	dma_channel_hw_addr(pixel_ch)->al1_ctrl =
-		(command_ch << DMA_CH0_CTRL_TRIG_CHAIN_TO_LSB) |
-		(DREQ_HSTX << DMA_CH0_CTRL_TRIG_TREQ_SEL_LSB) |
-		DMA_CH0_CTRL_TRIG_IRQ_QUIET_BITS | DMA_CH0_CTRL_TRIG_INCR_READ_BITS |
-		DMA_CH0_CTRL_TRIG_EN_BITS | (DMA_SIZE_32 << DMA_CH0_CTRL_TRIG_DATA_SIZE_LSB) |
-		/* HSTX's FIFO holds only 16 RGB565 pixels (0.7us): serve video
-		 * before the other channels */
-		DMA_CH0_CTRL_TRIG_HIGH_PRIORITY_BITS;
-	dma_channel_hw_addr(pixel_ch)->al1_write_addr = (uintptr_t)&hstx_fifo_hw->fifo;
 
 	/* RGB565: red 5 bits, green 6, blue 5; two pixels per word */
 	hstx_ctrl_hw->expand_tmds =
@@ -212,25 +251,32 @@ void video030_init(void)
 		hstx_ctrl_hw->bit[pinout[lane] - HSTX_FIRST_PIN] = sel;
 		hstx_ctrl_hw->bit[(pinout[lane] ^ 1) - HSTX_FIRST_PIN] = sel | HSTX_CTRL_BIT0_INV_BITS;
 	}
-	for (int i = 12; i <= 19; ++i)
+	for (int i = 12; i <= 19; ++i) {
 		gpio_set_function(i, 0);	/* HSTX */
+		gpio_set_slew_rate(i, GPIO_SLEW_RATE_FAST);
+	}
 
-	/* The command channel writes a pair into the pixel channel's count and
-	 * read-address-and-trigger registers (an 8-byte write ring) */
+	/* The command channel writes 4 words into pixel_ch's base registers
+	 * (a 16-byte write ring: read_addr, write_addr, transfer_count, ctrl_trig) */
 	dma_channel_config c = dma_channel_get_default_config(command_ch);
 	channel_config_set_transfer_data_size(&c, DMA_SIZE_32);
 	channel_config_set_read_increment(&c, true);
 	channel_config_set_write_increment(&c, true);
-	channel_config_set_ring(&c, true, 3);
+	channel_config_set_ring(&c, true, 4);
 	channel_config_set_high_priority(&c, true);
-	dma_channel_configure(command_ch, &c, &dma_hw->ch[pixel_ch].al3_transfer_count, commands, 2, false);
+	dma_channel_configure(command_ch, &c, &dma_hw->ch[pixel_ch].read_addr, commands, 4, false);
 
-	dma_hw->ints2 = 1u << pixel_ch;
-	dma_hw->inte2 = 1u << pixel_ch;
+	/* wrap_ch reloads command_ch at the end of every frame and fires DMA_IRQ_2 */
+	dma_channel_config wc = dma_channel_get_default_config(wrap_ch);
+	channel_config_set_transfer_data_size(&wc, DMA_SIZE_32);
+	channel_config_set_read_increment(&wc, false);
+	channel_config_set_write_increment(&wc, false);
+	channel_config_set_high_priority(&wc, true);
+	dma_channel_configure(wrap_ch, &wc, &dma_hw->ch[command_ch].al3_read_addr_trig, &commands_addr, 1, false);
+
+	dma_hw->ints2 = 1u << wrap_ch;
+	dma_hw->inte2 = 1u << wrap_ch;
 	irq_set_exclusive_handler(DMA_IRQ_2, frame_irq);
-	/* Above PIO USB's 1ms timer IRQ, which runs whole USB transactions:
-	 * the restart must come before HSTX's FIFO drains, or the monitor
-	 * loses sync */
 	irq_set_priority(DMA_IRQ_2, PICO_HIGHEST_IRQ_PRIORITY);
 	irq_set_enabled(DMA_IRQ_2, true);
 	bus_ctrl_hw->priority = BUSCTRL_BUS_PRIORITY_DMA_W_BITS | BUSCTRL_BUS_PRIORITY_DMA_R_BITS |

@@ -17,5 +17,8 @@ uint16_t *video030_line(uint32_t i);
 void video030_fill(const uint8_t *fb);
 /* Lines the DMA reached before core 0 converted them */
 extern volatile uint32_t video030_late;
+/* Diagnostics: HSTX FIFO empty seen in frame_irq, max frame-interval jitter (us) */
+extern volatile uint32_t video030_fifo_empty;
+extern volatile uint32_t video030_frame_jitter_max_us;
 
 #endif

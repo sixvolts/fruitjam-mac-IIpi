@@ -6,6 +6,7 @@
 #pragma once
 
 #include "hardware/pio.h"
+#include "hardware/timer.h"
 #include "pio_usb_configuration.h"
 #include "usb_definitions.h"
 #include <stdint.h>
@@ -149,9 +150,13 @@ pio_usb_bus_get_line_state(root_port_t *root) {
 }
 
 static __always_inline void pio_usb_bus_start_receive(const pio_port_t *pp) {
+  uint32_t t0 = time_us_32();
   pp->pio_usb_rx->irq = IRQ_RX_ALL_MASK;
   while ((pp->pio_usb_rx->irq & IRQ_RX_ALL_MASK) != 0) {
-    continue;
+    pp->pio_usb_rx->irq = IRQ_RX_ALL_MASK;
+    if ((uint32_t)(time_us_32() - t0) > 20u) {
+      break;
+    }
   }
 }
 
@@ -185,6 +190,8 @@ typedef struct {
   uint32_t first_fail_us;      // time of the first failed IN
   uint8_t first_fail_dev, first_fail_ep, first_fail_pid, first_fail_len;
   uint8_t last_fail_dev, last_fail_ep, last_fail_pid, last_fail_len;
+  uint32_t frame_gap_max_us;   // largest interval between pio_usb_host_frame() calls
+  uint32_t rx_overflow;        // RX packets exceeding usb_rx_buffer or ep->app_buf
 } pio_usb_diag_t;
 extern volatile pio_usb_diag_t pio_usb_diag;
 

@@ -10,13 +10,19 @@
 #include <malloc.h>
 #include <unistd.h>
 #include "hardware/gpio.h"
+#include "hardware/irq.h"
+#include "hardware/timer.h"
 #include "hardware/watchdog.h"
 #include "hardware/structs/xip_ctrl.h"
 #include "hardware/structs/bus_ctrl.h"
+#include "hardware/structs/timer.h"
+#include "hardware/structs/watchdog.h"
 #include "pico/multicore.h"
 #include "pico/stdlib.h"
 #include "pico/time.h"
+#include "pio_usb.h"
 #include "pio_usb_configuration.h"
+#include "pio_usb_ll.h"
 #include "bsp/rp2040/boards/adafruit_fruit_jam/board.h"
 #include "tusb.h"
 #include "f_util.h"
@@ -239,9 +245,12 @@ void tusb_time_delay_ms_api(uint32_t ms)
 	} while (!time_reached(until));
 }
 
+#define CORE0_FAULT_MAGIC 0xFA017C00u
+
 /* A fault on core 1 (a bad pointer in the emulator, a stack overflow) would
  * otherwise freeze the picture: record where and stop core 1; core 0 notices
- * and shows the "emulator stopped" screen.  A fault on core 0 reboots. */
+ * and shows the "emulator stopped" screen.  A fault on core 0 records the
+ * crash frame + SCB fault registers in watchdog scratch before rebooting. */
 static volatile uint32_t core1_fault_pc;	/* 0: none */
 
 void __not_in_flash_func(mac030_hardfault)(uint32_t *frame) __attribute__((used));
@@ -254,6 +263,14 @@ void __not_in_flash_func(mac030_hardfault)(uint32_t *frame)
 		for (;;)
 			__wfe();
 	}
+	watchdog_hw->scratch[0] = CORE0_FAULT_MAGIC;
+	watchdog_hw->scratch[1] = frame[6];	/* PC */
+	watchdog_hw->scratch[2] = frame[5];	/* LR */
+	watchdog_hw->scratch[3] = frame[7];	/* xPSR */
+	watchdog_hw->scratch[4] = (uint32_t)(uintptr_t)frame;	/* SP */
+	watchdog_hw->scratch[5] = *(volatile uint32_t *)0xE000ED28u;	/* CFSR */
+	watchdog_hw->scratch[6] = *(volatile uint32_t *)0xE000ED2Cu;	/* HFSR */
+	watchdog_hw->scratch[7] = *(volatile uint32_t *)0xE000ED38u;	/* BFAR */
 	watchdog_reboot(0, 0, 0);
 	for (;;)
 		;
@@ -269,6 +286,29 @@ void __attribute__((naked, section(".time_critical.isr_hardfault"))) isr_hardfau
 		"b mac030_hardfault\n");
 }
 
+volatile uint32_t usb_soft_resets;
+volatile uint32_t usb_vbus_cycles;
+
+static bool usb_any_mounted(void)
+{
+	for (uint8_t d = 1; d <= CFG_TUH_DEVICE_MAX + CFG_TUH_HUB; d++) {
+		if (tuh_mounted(d))
+			return true;
+	}
+	return false;
+}
+
+static void usb_vbus_cycle(void)
+{
+#ifdef PICO_DEFAULT_PIO_USB_VBUSEN_PIN
+	usb_vbus_cycles++;
+	gpio_put(PICO_DEFAULT_PIO_USB_VBUSEN_PIN, !PICO_DEFAULT_PIO_USB_VBUSEN_STATE);
+	tusb_time_delay_ms_api(250);
+	tuh_task();
+	gpio_put(PICO_DEFAULT_PIO_USB_VBUSEN_PIN, PICO_DEFAULT_PIO_USB_VBUSEN_STATE);
+#endif
+}
+
 /* Flash-resident peripherals polled at ~1kHz, split across two 128us video
  * wakes so core 0 never blocks long enough to let the 16-line HSTX ring run
  * dry even while core 1 streams large PSRAM->SRAM blits. */
@@ -276,6 +316,49 @@ static void __attribute__((noinline)) core0_poll_usb(void)
 {
 	tuh_task();
 	hid_app_task();
+	/* If the hub/devices stop replying without an SE0 detach, try a soft
+	 * 20ms SE0 bus reset first (triggers clean disconnect + re-enumeration
+	 * without dropping 5V VBUS or causing cap inrush); escalate to a VBUS
+	 * cycle if the soft reset fails to re-mount the hub within 3s or if
+	 * errors recur.  No blocking printf here. */
+	static uint32_t usb_last_recover_ms;
+	static uint8_t usb_soft_tried;
+	uint32_t now = to_ms_since_boot(get_absolute_time());
+	if (pio_usb_diag.in_fail_streak == 0) {
+		if (usb_soft_tried && (uint32_t)(now - usb_last_recover_ms) >= 3000u) {
+			usb_soft_tried = 0;
+			if (!usb_any_mounted()) {
+				usb_last_recover_ms = now;
+				usb_vbus_cycle();
+			}
+		}
+		return;
+	}
+	if (pio_usb_diag.in_fail_streak >= 1000u) {
+		if ((uint32_t)(now - usb_last_recover_ms) < 5000u)
+			return;
+		usb_last_recover_ms = now;
+		pio_usb_diag.in_fail_streak = 0;
+		if (!usb_soft_tried) {
+			usb_soft_tried = 1;
+			usb_soft_resets++;
+			/* Drive SE0 on DP/DM for 20ms so connection_check() raises
+			 * DISCONNECT and resets the hub without dropping 5V. */
+			gpio_set_outover(PIN_USB_HOST_DP, GPIO_OVERRIDE_LOW);
+			gpio_set_outover(PIN_USB_HOST_DM, GPIO_OVERRIDE_LOW);
+			gpio_set_oeover(PIN_USB_HOST_DP, GPIO_OVERRIDE_HIGH);
+			gpio_set_oeover(PIN_USB_HOST_DM, GPIO_OVERRIDE_HIGH);
+			tusb_time_delay_ms_api(20);
+			tuh_task();
+			gpio_set_oeover(PIN_USB_HOST_DP, GPIO_OVERRIDE_NORMAL);
+			gpio_set_oeover(PIN_USB_HOST_DM, GPIO_OVERRIDE_NORMAL);
+			gpio_set_outover(PIN_USB_HOST_DP, GPIO_OVERRIDE_NORMAL);
+			gpio_set_outover(PIN_USB_HOST_DM, GPIO_OVERRIDE_NORMAL);
+		} else {
+			usb_soft_tried = 0;
+			usb_vbus_cycle();
+		}
+	}
 }
 
 static void __attribute__((noinline)) core0_poll_aux(void)
@@ -306,10 +389,47 @@ static void __not_in_flash_func(core0_service)(void)
 	}
 }
 
-static bool __not_in_flash_func(wake_cb)(repeating_timer_t *t)
+/* Raw SRAM hardware timer alarms on Core 0 (avoiding Flash alarm_pool_irq_handler
+ * and isolation from Core 1's SD-card alarm pool wakes):
+ *   Alarm 1 (TIMER0_IRQ_1, prio 0x80): 128us video wake
+ *   Alarm 2 (TIMER0_IRQ_2, prio 0x40): 1000us PIO-USB SOF frame */
+#define WAKE_ALARM_NUM 1u
+#define USB_ALARM_NUM  2u
+static uint32_t wake_next_us;
+static uint32_t usb_next_us;
+
+static void __not_in_flash_func(video_wake_irq)(void)
 {
-	(void)t;
-	return true;
+	timer0_hw->intr = 1u << WAKE_ALARM_NUM;
+	uint32_t now = timer0_hw->timerawl;
+	wake_next_us += 128u;
+	if ((int32_t)(wake_next_us - now) < 8)
+		wake_next_us = now + 128u;
+	timer0_hw->alarm[WAKE_ALARM_NUM] = wake_next_us;
+}
+
+static void __not_in_flash_func(usb_sof_irq)(void)
+{
+	timer0_hw->intr = 1u << USB_ALARM_NUM;
+	uint32_t now = timer0_hw->timerawl;
+	usb_next_us += 1000u;
+	if ((int32_t)(usb_next_us - now) < 16)
+		usb_next_us = now + 1000u;
+	timer0_hw->alarm[USB_ALARM_NUM] = usb_next_us;
+	pio_usb_host_frame();
+}
+
+static void start_raw_alarm(uint alarm_num, uint irq_num, irq_handler_t fn,
+			    uint8_t prio, uint32_t period_us, uint32_t *next_out)
+{
+	hardware_alarm_claim(alarm_num);
+	timer0_hw->intr = 1u << alarm_num;
+	irq_set_exclusive_handler(irq_num, fn);
+	irq_set_priority(irq_num, prio);
+	hw_set_bits(&timer0_hw->inte, 1u << alarm_num);
+	irq_set_enabled(irq_num, true);
+	*next_out = timer0_hw->timerawl + period_us;
+	timer0_hw->alarm[alarm_num] = *next_out;
 }
 
 int main(void)
@@ -324,8 +444,16 @@ int main(void)
 #else
 	overclock(CLK_SYS_264MHZ);
 #endif
-	stdio_init_all();
 	printf("\nmac030: core 0 up, PSRAM %u KB\n", (unsigned)(_psram_size >> 10));
+	if (watchdog_hw->scratch[0] == CORE0_FAULT_MAGIC) {
+		printf("mac030: prev core 0 HardFault pc=%08x lr=%08x xpsr=%08x sp=%08x "
+		       "cfsr=%08x hfsr=%08x bfar=%08x\n",
+		       (unsigned)watchdog_hw->scratch[1], (unsigned)watchdog_hw->scratch[2],
+		       (unsigned)watchdog_hw->scratch[3], (unsigned)watchdog_hw->scratch[4],
+		       (unsigned)watchdog_hw->scratch[5], (unsigned)watchdog_hw->scratch[6],
+		       (unsigned)watchdog_hw->scratch[7]);
+		watchdog_hw->scratch[0] = 0;
+	}
 
 #ifdef PICO_DEFAULT_PIO_USB_VBUSEN_PIN
 	/* As main.c: cycle USB host power before core 1 claims DMA channels */
@@ -344,11 +472,13 @@ int main(void)
 	pio_cfg.tx_ch = 2;
 	pio_cfg.pin_dp = PIN_USB_HOST_DP;
 	pio_cfg.pinout = PIN_USB_HOST_DP + 1 == PIN_USB_HOST_DM ? PIO_USB_PINOUT_DPDM : PIO_USB_PINOUT_DMDP;
+	pio_cfg.skip_alarm_pool = true;
 #ifdef PICO_DEFAULT_PIO_USB_VBUSEN_PIN
 	gpio_put(PICO_DEFAULT_PIO_USB_VBUSEN_PIN, PICO_DEFAULT_PIO_USB_VBUSEN_STATE);
 #endif
 	tuh_configure(BOARD_TUH_RHPORT, TUH_CFGID_RPI_PIO_USB_CONFIGURATION, &pio_cfg);
 	tuh_init(BOARD_TUH_RHPORT);
+	start_raw_alarm(USB_ALARM_NUM, TIMER0_IRQ_2, usb_sof_irq, 0x40, 1000u, &usb_next_us);
 #if ENABLE_AUDIO
 	/* After video and USB have their DMA channels, before core 1 asks
 	 * whether there is a sound output */
@@ -361,16 +491,15 @@ int main(void)
 
 	/* Wakes the loop's __wfe every 128us (4 lines), so the ring is never
 	 * more than a few lines behind its fill point */
-	static repeating_timer_t wake;
-	add_repeating_timer_us(-128, wake_cb, NULL, &wake);
+	start_raw_alarm(WAKE_ALARM_NUM, TIMER0_IRQ_1, video_wake_irq, 0x80, 128u, &wake_next_us);
 	for (;;) {
 		core0_service();
 		if (core1_fault_pc) {
 			printf("mac030: core 1 crashed at pc %08x\n", (unsigned)core1_fault_pc);
 			show_and_wait(mac030_msg_stopped, "Restart", NULL);
 		}
-		/* Sleep until the next interrupt (PIO USB's 1ms timer, the UART,
-		 * DMA) instead of spinning from flash, which competes with core 1
+		/* Sleep until the next interrupt (128us wake, 1ms USB SOF, DMA)
+		 * instead of spinning from flash, which competes with core 1
 		 * for the XIP port and cache */
 		__wfe();
 	}

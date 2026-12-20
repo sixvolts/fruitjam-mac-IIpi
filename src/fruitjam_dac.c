@@ -61,11 +61,30 @@ static void Wire_begin(void) {
 bool fruitjam_dac_init(void)
 {
   dac_i2c_ok = true;
-  gpio_init(22);
-  gpio_set_dir(22, true);
-  gpio_put(22, false);
+#ifdef ADAFRUIT_FRUIT_JAM_WIFI_CS_PIN
+  /* Shared PERIPH_RESET (GPIO 22) also releases the ESP32-C6 Wi-Fi chip from
+   * reset; park its SPI/handshake lines cleanly so nothing floats. */
+  gpio_init(ADAFRUIT_FRUIT_JAM_WIFI_CS_PIN);
+  gpio_set_dir(ADAFRUIT_FRUIT_JAM_WIFI_CS_PIN, GPIO_OUT);
+  gpio_put(ADAFRUIT_FRUIT_JAM_WIFI_CS_PIN, true);
+  const uint wifi_inputs[] = {
+    ADAFRUIT_FRUIT_JAM_WIFI_SCK_PIN,
+    ADAFRUIT_FRUIT_JAM_WIFI_MOSI_PIN,
+    ADAFRUIT_FRUIT_JAM_WIFI_MISO_PIN,
+    ADAFRUIT_FRUIT_JAM_WIFI_ACK_PIN,
+    ADAFRUIT_FRUIT_JAM_I2S_ESP_IRQ_PIN,
+  };
+  for (size_t i = 0; i < count_of(wifi_inputs); i++) {
+    gpio_init(wifi_inputs[i]);
+    gpio_set_dir(wifi_inputs[i], GPIO_IN);
+    gpio_pull_down(wifi_inputs[i]);
+  }
+#endif
+  gpio_init(ADAFRUIT_FRUIT_JAM_PERIPH_RESET_PIN);
+  gpio_set_dir(ADAFRUIT_FRUIT_JAM_PERIPH_RESET_PIN, true);
+  gpio_put(ADAFRUIT_FRUIT_JAM_PERIPH_RESET_PIN, false);
   sleep_ms(2);
-  gpio_put(22, true); // bring DAC out of hardware reset
+  gpio_put(ADAFRUIT_FRUIT_JAM_PERIPH_RESET_PIN, true); // bring DAC out of hardware reset
 
   Wire_begin();
   sleep_ms(5);

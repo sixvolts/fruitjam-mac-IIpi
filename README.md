@@ -14,7 +14,8 @@ drivers, on the RP2350's second core.
 
 ## What works
 
-* System 7.5.3 from a hard-disk image, up to four disks
+* System 7.1 and 7.5.3 from a hard-disk image, up to four `.img` disks
+* Read-only CD-ROM images (`.iso` and `.toast`) through `.AppleCD`, up to two discs
 * 256 colors, 16 colors or black and white at 640x480, chosen in the Monitors
   control panel
 * Sound through the Fruit Jam's headphone jack and speaker, at 22kHz
@@ -27,7 +28,7 @@ What doesn't, yet:
 
 * No FPU and no MMU: software that needs a math coprocessor or virtual
   memory won't run
-* Disks are found at startup only; there is no floppy, CD-ROM or disk swapping
+* Disks and CD-ROMs are found at startup only; there is no floppy or live disk swapping
 * No networking, serial ports or printing
 * No battery-backed clock (see [Using it](#using-it))
 * One screen size, 640x480
@@ -76,9 +77,10 @@ from the ROM is built into the firmware.
 
 5. **Set up the SD card.**  Make a folder called `mac030` and put your
    System 7.5.3 disk in it as `hd.img`.  Leave it writable: a read-only disk
-   locks the Mac out of saving anything.  Every other `.img` file in
-   `mac030/` is mounted too, after `hd.img` and in name order, up to four
-   disks.  The Mac starts from `hd.img` (see
+   locks the Mac out of saving anything.  Every other `.img` file in `mac030/`
+   is mounted too, after `hd.img` and in name order, up to four disks; `.iso`
+   and `.toast` files mount as read-only CD-ROMs through `.AppleCD`, up to two
+   discs.  The Mac starts from `hd.img` (see
    [Choosing the startup disk](#choosing-the-startup-disk) for another).
 
 6. **Start it.**  Put the card in, plug the keyboard and mouse into the
@@ -172,15 +174,24 @@ and takes a few minutes.  If you cloned without `--recursive`, run
 
 Settings for CMake go after `--`, for example:
 
+* `./build.sh -- -DMAC030_288MHZ=OFF` lowers `clk_sys` to 264MHz (1.20V core,
+  132MHz flash and PSRAM) if a board prefers less core overclock.
+* `./build.sh -- -DPSRAM_CLKDIV=2` overclocks PSRAM to 144MHz at 288MHz
+  `clk_sys` (11MHz past the APS6404L's 133MHz rating) for a small extra
+  graphics boost; stability varies by chip.  Leave Flash at its default 96MHz
+  (`FLASH_CLKDIV=3`) — 144MHz Flash fails on some boards.
 * `./build.sh -- -DMAC030_CHIME=` builds without the startup chime;
   `-DMAC030_CHIME=/path/to/chime.wav` uses a different sound (8- or 16-bit
   PCM, any rate).
 * `CMakeLists.txt` lists the others.
 
-**About overclocking:** the Mac IIpi runs the RP2350 at 264MHz, well above
-its rated 150MHz.  Like overclocking a PC, it may shorten the chip's life by
-an amount nobody can say, and it may vary from chip to chip.  Use it at your
-own discretion.
+**About overclocking:** the Mac IIpi runs the RP2350 at 288MHz by default
+(576MHz USB PLL, 1.25V core), well above its rated 150MHz, while keeping both
+Flash and PSRAM safely inside their 133MHz rating at 96MHz (`CLKDIV=3`).  Like
+overclocking a PC, running above rated clocks may shorten the chip's life by an
+amount nobody can say, and stability may vary from chip to chip (try
+`-DMAC030_288MHZ=OFF` for 264MHz / 1.20V if needed).  Use it at your own
+discretion.
 
 ### Debug output
 
@@ -215,11 +226,12 @@ the program writes to it.
 ## How it works
 
 Core 1 runs the 68030: Musashi, with Basilisk II's ROM patches and its disk,
-video, sound, ADB and clock drivers (`external/basilisk`), and a board layer
-in `src/mac030` that connects them to the Fruit Jam.  The Mac's 8MB of RAM is
-in PSRAM; the patched ROM runs from flash.  Core 0 converts the Mac's frame
-buffer to RGB565 for the HDMI output (HSTX), runs the USB host for the
-keyboard and mouse, and feeds the I2S sound chip.
+CD-ROM (`.AppleCD`), video, sound, ADB and clock drivers (`external/basilisk`),
+plus native ARM accelerators for Mac IIsi A-trap dispatch, SANE (`_FP68K`),
+QuickDraw blits, and game-specific blitters/mixers (`src/mac030`).  The Mac's
+8MB of RAM is in PSRAM; the patched ROM runs from flash.  Core 0 converts the
+Mac's frame buffer to RGB565 for the HDMI output (HSTX), runs the USB host for
+the keyboard and mouse, and feeds the I2S sound chip.
 
 Logic that doesn't need the board (key mapping, the clock, disk lists, the
 message screen, the chime) is plain C with unit tests in `src/mac030/tests`.

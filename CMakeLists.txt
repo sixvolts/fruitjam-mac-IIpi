@@ -71,10 +71,10 @@ option(PROFILE "Sample core 1 PCs after boot and dump them on the UART (tools/pr
 # the defaults in src/clocking.c.
 set(PSRAM_CLKDIV "" CACHE STRING "PSRAM QMI clock divider (default: fastest within 133MHz)")
 set(PSRAM_RXDELAY "" CACHE STRING "PSRAM QMI RX delay in half system clocks (default: at least 6.67ns)")
-set(FLASH_CLKDIV "" CACHE STRING "Flash QMI clock divider after clock setup (default: 2)")
-set(FLASH_RXDELAY "" CACHE STRING "Flash QMI RX delay after clock setup (default: 2)")
-set(VREG_VOLTAGE "" CACHE STRING "Core voltage, e.g. 1_25 for 1.25V (default: 1.20V when overclocked)")
-option(MAC030_288MHZ "Run clk_sys at 288 MHz (576 MHz pll_usb) instead of 264 MHz" OFF)
+set(FLASH_CLKDIV "" CACHE STRING "Flash QMI clock divider after clock setup (default: 3 at 288MHz, 2 at 264MHz)")
+set(FLASH_RXDELAY "" CACHE STRING "Flash QMI RX delay after clock setup (default: 3 at 288MHz, 2 at 264MHz)")
+set(VREG_VOLTAGE "" CACHE STRING "Core voltage, e.g. 1_25 for 1.25V (default: 1.25V at 288MHz, 1.20V at 264MHz)")
+option(MAC030_288MHZ "Run clk_sys at 288 MHz (576 MHz pll_usb) instead of 264 MHz" ON)
 
 if (PERF_STATS)
   set(FIRMWARE "mac-iipi-perf")
@@ -229,6 +229,7 @@ target_compile_options(mac030_core PRIVATE -Wall -Wextra -Wno-unused-parameter -
 if (TARGET tinyusb_device)
   add_executable(${FIRMWARE}
     src/mac030/pico/main030.c src/mac030/pico/files_fatfs.c src/mac030/pico/video030.c
+    src/mac030/pico/usb_sram.c
     src/gtf.c
     src/kbd.c
     src/hid.c
@@ -245,8 +246,13 @@ if (TARGET tinyusb_device)
     ${PIOUSB_PATH}/src/usb_crc.c
     )
 
-  # files_fatfs.c gives SD reads an SRAM fill buffer (see there)
-  target_link_options(${FIRMWARE} PRIVATE -Wl,--wrap=spi_transfer)
+  # files_fatfs.c gives SD reads an SRAM fill buffer; usb_sram.c puts
+  # TinyUSB's PRIMASK=1 FIFO ops in SRAM and bounds-checks HID descriptor parsing
+  target_link_options(${FIRMWARE} PRIVATE
+    -Wl,--wrap=spi_transfer
+    -Wl,--wrap=tu_fifo_read
+    -Wl,--wrap=tu_fifo_write
+    -Wl,--wrap=tuh_hid_parse_report_descriptor)
 
   target_link_libraries(${FIRMWARE}
     pico_stdlib
