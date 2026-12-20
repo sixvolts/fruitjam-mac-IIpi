@@ -23,6 +23,44 @@ void M68K_FAST_FUNC(m68ki_run_greg)(void)
 	/* Tight 11-instruction Thumb-2 loop: avoids GCC's extra mov r3, r5 and
 	 * 3-insn r8 decrement (sub+cmp+mov) around global register variables. */
 	m68k_handler_t *const *map = mac030_optable.map;
+#if MAC030_TAIL_DISPATCH
+	/* P1 Step 2: straight-line SRAM leaf handlers inline fetch+decode+bx
+	 * using r10 = mac030_optable.map without checking r8 or storing ppc.
+	 * Control-flow leaf handlers jump to mac030_dispatch_next (which
+	 * charges 24 cycles per basic block, ~3 insns avg, and checks r8);
+	 * non-leaf and flash handlers return to mac030_dispatch_restore_lr. */
+	register m68k_handler_t *const *map_r10 __asm__("r10") = map;
+	__asm__ volatile(
+		"adr.w  lr, mac030_dispatch_restore_lr\n\t"
+		"orr    lr, lr, #1\n\t"
+		"b.n    2f\n\t"
+		".balign 4\n\t"
+		".global mac030_dispatch_restore_lr\n\t"
+		".thumb_func\n\t"
+		".type  mac030_dispatch_restore_lr, %%function\n\t"
+		"mac030_dispatch_restore_lr:\n\t"
+		"adr.w  lr, mac030_dispatch_restore_lr\n\t"
+		"orr    lr, lr, #1\n\t"
+		".global mac030_dispatch_next\n\t"
+		".thumb_func\n\t"
+		".type  mac030_dispatch_next, %%function\n\t"
+		"mac030_dispatch_next:\n\t"
+		"subs.w r8, r8, #24\n\t"
+		"ble.n  3f\n\t"
+		"2:\n\t"
+		"ldrh.w r6, [r5, r9]\n\t"
+		"adds   r5, #2\n\t"
+		"rev16  r6, r6\n\t"
+		"lsrs   r3, r6, #5\n\t"
+		"ldr.w  r3, [r10, r3, lsl #2]\n\t"
+		"and.w  r2, r6, #31\n\t"
+		"ldr.w  r3, [r3, r2, lsl #2]\n\t"
+		"bx     r3\n\t"
+		"3:\n\t"
+		: "+r"(greg_pc), "+r"(greg_ir), "+r"(greg_cyc), "+r"(greg_pcbase)
+		: "r"(greg_cpu), "r"(map_r10)
+		: "r0", "r1", "r2", "r3", "r12", "lr", "cc", "memory");
+#else
 	__asm__ volatile(
 		"1:\n\t"
 		"str    r5, [r4, #%c[ppc]]\n\t"
@@ -39,6 +77,7 @@ void M68K_FAST_FUNC(m68ki_run_greg)(void)
 		: "+r"(greg_pc), "+r"(greg_ir), "+r"(greg_cyc), "+r"(greg_pcbase)
 		: "r"(greg_cpu), [map] "r"(map), [ppc] "i"(offsetof(m68ki_cpu_core, ppc))
 		: "r0", "r1", "r2", "r3", "r12", "lr", "cc", "memory");
+#endif
 #else
 	do {
 		m68ki_trace_t1();

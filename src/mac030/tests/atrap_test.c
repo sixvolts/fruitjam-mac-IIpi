@@ -146,13 +146,15 @@ static void test_toolbox_entry(uint8_t *ram, uint32_t ram_sz, uint16_t op)
 	wr32(ram, 0x2800, 0xdeadbeefu);
 	reset_cpu_for_test(ram, 0x2000, 0x2800);
 	seed_regs(0x2800);
-	m68k_set_reg(M68K_REG_SR, 0x2015); /* X=1, Z=1, C=1 */
+	/* Start with opposite X so we verify X is actively set/cleared to match
+	 * the ROM dispatcher's subi.w #$AC00, D2 (X=1 without auto-pop, X=0 with). */
+	m68k_set_reg(M68K_REG_SR, autopop ? 0x2015 : 0x2005);
 
 	mac030_atrap_ok = 1;
 	m68k_execute(200);
 
 	CHECK(m68k_get_reg(NULL, M68K_REG_PC) == 0x3006);
-	/* Toolbox dispatch preserves all caller regs and CCR (except X/Z/N/V/C check) */
+	/* Toolbox dispatch preserves all caller regs and matches ROM SR/CCR */
 	for (int i = 0; i < 7; i++) {
 		uint32_t exp_d = (i == 2) ? 0x80001234u : (0x11110000u + (uint32_t)i * 0x101u);
 		CHECK(m68k_get_reg(NULL, (m68k_register_t)(M68K_REG_D0 + i)) == exp_d);
@@ -166,8 +168,8 @@ static void test_toolbox_entry(uint8_t *ram, uint32_t ram_sz, uint16_t op)
 		CHECK(rd32(ram, 0x27fc) == 0x2002);
 		CHECK(rd32(ram, 0x2800) == 0xdeadbeefu);
 	}
-	/* Both paths run in Supervisor mode with X preserved */
-	CHECK((m68k_get_reg(NULL, M68K_REG_D7) & 0xff10u) == 0x2010u);
+	/* Supervisor mode; X=0 for auto-pop, X=1 for non-auto-pop; N=1 (D2<0), Z=V=C=0 */
+	CHECK((m68k_get_reg(NULL, M68K_REG_D7) & 0xffffu) == (autopop ? 0x2008u : 0x2018u));
 }
 
 static void test_os_entry_and_roundtrip(uint8_t *ram, uint32_t ram_sz, uint16_t op)

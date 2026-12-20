@@ -95,7 +95,7 @@ $(B)/mac030-host: ../../tools/mac030-host/main.cpp $(B)/libbasilisk.a $(BOARD_OB
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -o $@ ../../tools/mac030-host/main.cpp $(BOARD_OBJS) $(B)/libbasilisk.a
 
 # Host unit tests: each prints "<name>: ok" and exits 0
-TESTS := memmap_test clock_test timer_poll_test optable_test atrap_test sane_test cpu_flags_test cpu_ops_test glue_mem_test sys_test sys_short_test xpram_test rom030_test adb_keymap_test kbd_queue_test video_test accessor_test scan_test dott_blit_test dott_masked_test dott_mix_test wc2_blit_test sound_ring_test disks_test msgscreen_test chime_test
+TESTS := memmap_test clock_test timer_poll_test optable_test atrap_test sane_test cpu_flags_test cpu_ops_test glue_mem_test sys_test sys_short_test cdrom_test xpram_test rom030_test adb_keymap_test kbd_queue_test video_test accessor_test scan_test dott_blit_test dott_masked_test dott_mix_test wc2_blit_test sound_ring_test disks_test msgscreen_test chime_test
 TCFLAGS := -O1 -g -Wall -Wextra -Werror -std=gnu11 -I. -Itests
 # Tests that link Basilisk sources build them like the library (warnings off for Basilisk)
 TXXFLAGS := $(CPPFLAGS) $(CXXFLAGS) -Itests
@@ -107,6 +107,10 @@ $(B)/atrap_test: tests/atrap_test.c $(OPT_OBJS)
 	$(CC) $(TCFLAGS) $(CPPFLAGS) -Wno-unused-parameter -o $@ tests/atrap_test.c $(OPT_OBJS)
 $(B)/sane_test: tests/sane_test.c $(OPT_OBJS)
 	$(CC) $(TCFLAGS) $(CPPFLAGS) -Wno-unused-parameter -o $@ tests/sane_test.c $(OPT_OBJS)
+$(B)/sane_rom_diff: tests/sane_rom_diff.c $(OPT_OBJS)
+	$(CC) $(TCFLAGS) $(CPPFLAGS) -Wno-unused-parameter -o $@ tests/sane_rom_diff.c $(OPT_OBJS)
+sane-rom-diff: $(B)/sane_rom_diff
+	$(B)/sane_rom_diff $(ROM030)
 $(B)/cpu_flags_test: tests/cpu_flags_test.c $(OPT_OBJS)
 	$(CC) $(TCFLAGS) $(CPPFLAGS) -Wno-unused-parameter -o $@ tests/cpu_flags_test.c $(OPT_OBJS)
 $(B)/cpu_ops_test: tests/cpu_ops_test.c $(OPT_OBJS)
@@ -119,6 +123,8 @@ $(B)/sys_test: tests/sys_test.cpp sys_board.cpp files_stdio.c files.h | $(B)
 	$(CXX) $(TXXFLAGS) -o $@ tests/sys_test.cpp sys_board.cpp $(B)/files_stdio_t.o
 $(B)/sys_short_test: tests/sys_test.cpp sys_board.cpp files.h | $(B)
 	$(CXX) $(TXXFLAGS) -DFAKE_FILES -o $@ tests/sys_test.cpp sys_board.cpp
+$(B)/cdrom_test: tests/cdrom_test.cpp $(BII)/cdrom.cpp $(B)/memmap.o | $(B)
+	$(CXX) $(TXXFLAGS) -o $@ tests/cdrom_test.cpp $(BII)/cdrom.cpp $(B)/memmap.o
 $(B)/xpram_test: tests/xpram_test.cpp xpram_board.cpp $(BII)/xpram.cpp files.h | $(B)
 	$(CXX) $(TXXFLAGS) -o $@ tests/xpram_test.cpp xpram_board.cpp $(BII)/xpram.cpp
 $(B)/rom030_test: tests/rom030_test.c rom030.c rom030.h | $(B)
@@ -173,6 +179,6 @@ test: $(TESTS:%=$(B)/%)
 clean:
 	rm -rf $(B)
 
-.PHONY: all lib board clean test prep030 rom030_dump mac030-host
+.PHONY: all lib board clean test prep030 rom030_dump mac030-host sane-rom-diff
 
 -include $(wildcard $(B)/*.d)

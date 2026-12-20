@@ -96,12 +96,22 @@ static uint32 trace_pc[TRACE_LEN];
 static unsigned int trace_pos;
 static bool trace_dumped;
 static void dump_trace(const char *why);
+#if !PICO_ON_DEVICE
+extern "C" uint64_t *mac030_ophist;
+uint64_t *mac030_ophist;
+#endif
 
 extern "C" void MAC030_FAST(basilisk_instr_hook)(unsigned int pc)	/* mac030: SRAM on the board */
 {
 	insn_count++;
 #if PICO_ON_DEVICE	/* mac030: on the board the hook only counts (PERF_STATS builds) */
 	return;
+#else
+	if (mac030_ophist) {
+		const uint8_t *p = memmap_mac2host(pc, 2);
+		if (p)
+			mac030_ophist[((uint16)p[0] << 8) | p[1]]++;
+	}
 #endif
 	if (trace_pos < 4) {
 		char buf[100];
@@ -563,9 +573,12 @@ bool Init680x0(void)
 	extern int mac030_atrap_ok;
 	extern int mac030_rom_blit_ok;
 	extern int mac030_rom_blit_unaligned_ok;
-	static const uint8 iisi_disp_sig[8] = {0x2f, 0x0a, 0x2f, 0x02, 0x24, 0x6f, 0x00, 0x0a};
-	mac030_atrap_ok = (RAMSize >= 0x2000 && ROMSize >= 0x9a34 &&
-			   memcmp(ROMBaseHost + 0x99b0, iisi_disp_sig, sizeof iisi_disp_sig) == 0);
+	uint32 disp_h = 0x811c9dc5u;
+	if (ROMSize >= 0x9a34u) {
+		for (uint32 i = 0; i < 0x84u; i++)
+			disp_h = (disp_h ^ ROMBaseHost[0x99b0u + i]) * 0x01000193u;
+	}
+	mac030_atrap_ok = (RAMSize >= 0x2000 && ROMSize >= 0x9a34u && disp_h == 0x7175085du);
 	uint32 blit_h = 0x811c9dc5u;
 	if (ROMSize >= 0x2ce0cu) {
 		for (uint32 i = 0; i < 60u; i++)

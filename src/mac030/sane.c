@@ -141,8 +141,10 @@ static inline int load_ext(const uint8_t *p, floatx80 *out)
 
 static inline void store_ext(uint8_t *p, floatx80 x)
 {
+	/* Apple 68k SANE encodes +/-Inf with integer bit 0 (7fff/ffff 0000...). */
+	uint64_t lo = ((x.high & 0x7fffu) == 0x7fffu && (x.low << 1) == 0) ? 0ULL : x.low;
 	wr16(p, x.high);
-	wr64(p + 2, x.low);
+	wr64(p + 2, lo);
 }
 
 static inline uint32_t fmt_size(uint32_t fmt)
@@ -375,12 +377,22 @@ int mac030_sane_fp68k(uint32_t sp, uint32_t *new_sp, int *ccr_out)
 			break;
 		case SANE_FMT_DBL: {
 			float64 v = floatx80_to_float64(x);
+			if (__builtin_expect(float_exception_flags & float_flag_underflow, 0)) {
+				float_rounding_mode = prev_rmode;
+				floatx80_rounding_precision = prev_rprec;
+				return 0;
+			}
 			wr64(dst, v);
 			sflags = sf_to_sane_flags(float_exception_flags);
 			break;
 		}
 		case SANE_FMT_SGL: {
 			float32 v = floatx80_to_float32(x);
+			if (__builtin_expect(float_exception_flags & float_flag_underflow, 0)) {
+				float_rounding_mode = prev_rmode;
+				floatx80_rounding_precision = prev_rprec;
+				return 0;
+			}
 			wr32(dst, v);
 			sflags = sf_to_sane_flags(float_exception_flags);
 			break;
@@ -455,8 +467,8 @@ int mac030_sane_fp68k(uint32_t sp, uint32_t *new_sp, int *ccr_out)
 		}
 		float_rounding_mode = prev_rmode;
 		floatx80_rounding_precision = prev_rprec;
-		/* Invalid op (NaN) or extended subnormal result -> fall back to ROM */
-		if (__builtin_expect((float_exception_flags & float_flag_invalid) ||
+		/* Invalid op (NaN), underflow/tininess, or extended subnormal result -> ROM */
+		if (__builtin_expect((float_exception_flags & (float_flag_invalid | float_flag_underflow)) ||
 				     is_x80_nan(res) ||
 				     ((res.high & 0x7fffu) == 0 && res.low != 0), 0))
 			return 0;
@@ -492,8 +504,8 @@ int mac030_sane_fp68k(uint32_t sp, uint32_t *new_sp, int *ccr_out)
 		float_rounding_mode = prev_rmode;
 		floatx80_rounding_precision = prev_rprec;
 
-		/* Invalid op (NaN) or extended subnormal result -> fall back to ROM */
-		if (__builtin_expect((float_exception_flags & float_flag_invalid) ||
+		/* Invalid op (NaN), underflow/tininess, or extended subnormal result -> ROM */
+		if (__builtin_expect((float_exception_flags & (float_flag_invalid | float_flag_underflow)) ||
 				     is_x80_nan(res) ||
 				     ((res.high & 0x7fffu) == 0 && res.low != 0), 0))
 			return 0;

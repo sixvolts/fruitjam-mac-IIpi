@@ -824,12 +824,21 @@ extern jmp_buf m68ki_aerr_trap;
 #define NFLAG_64(A) ((A)>>56)
 
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-/* Set N and clear both V and C in one 32-bit store to nvc_flags */
+/* Set N, V and C in one 32-bit store to nvc_flags */
 #define M68K_SET_NVC_N00(n) (m68ki_cpu.nvc_flags = (uint8)(n))
 #define M68K_SET_NVC_000()  (m68ki_cpu.nvc_flags = 0)
+#define M68K_SET_NVC(n, v, c) \
+	(m68ki_cpu.nvc_flags = (uint32)(uint8)(n) | ((uint32)(uint8)(v) << 8) | ((uint32)(uint16)(c) << 16))
+#define M68K_SET_NVCX(n, v, c) do { \
+	uint _m68k_c = (uint)(c); \
+	m68ki_cpu.nvc_flags = (uint32)(uint8)(n) | ((uint32)(uint8)(v) << 8) | ((uint32)(uint16)_m68k_c << 16); \
+	m68ki_cpu.x_flag = (uint16)_m68k_c; \
+} while (0)
 #else
 #define M68K_SET_NVC_N00(n) do { FLAG_N = (n); FLAG_V = VFLAG_CLEAR; FLAG_C = CFLAG_CLEAR; } while (0)
 #define M68K_SET_NVC_000()  do { FLAG_N = NFLAG_CLEAR; FLAG_V = VFLAG_CLEAR; FLAG_C = CFLAG_CLEAR; } while (0)
+#define M68K_SET_NVC(n, v, c) do { FLAG_N = (n); FLAG_V = (v); FLAG_C = (c); } while (0)
+#define M68K_SET_NVCX(n, v, c) do { uint _m68k_c = (uint)(c); FLAG_N = (n); FLAG_V = (v); FLAG_C = _m68k_c; FLAG_X = _m68k_c; } while (0)
 #endif
 
 #define ZFLAG_8(A) MASK_OUT_ABOVE_8(A)
@@ -1820,6 +1829,9 @@ static inline void m68ki_stack_frame_0001(uint pc, uint sr, uint vector)
  */
 static inline void m68ki_stack_frame_0010(uint sr, uint vector)
 {
+#if MAC030_GREG_BUILD
+	REG_PPC = REG_PC - 2;
+#endif
 	m68ki_push_32(REG_PPC);
 	m68ki_push_16(0x2000 | (vector<<2));
 	m68ki_push_32(REG_PC);
@@ -2074,6 +2086,9 @@ static inline void m68ki_exception_trace(void)
 /* Exception for privilege violation */
 static inline void m68ki_exception_privilege_violation(void)
 {
+#if MAC030_GREG_BUILD
+	REG_PPC = REG_PC - 2;
+#endif
 	uint sr = m68ki_init_exception();
 
 	#if M68K_EMULATE_ADDRESS_ERROR == OPT_ON
@@ -2444,6 +2459,33 @@ static inline __attribute__((always_inline)) void mac030_move8_w_fast(uint ea, u
 	mac030_move8_w_slow(ea, res);
 }
 
+static void __attribute__((noinline, unused)) mac030_move16_w_slow(uint ea, uint res)
+{
+	m68ki_write_16(ea, res);
+	FLAG_Z = res;
+	M68K_SET_NVC_N00(NFLAG_16(res));
+}
+
+static inline __attribute__((always_inline)) void mac030_move16_w_fast(uint ea, uint res)
+{
+	if (__builtin_expect(ea <= MAC030_RAM_SZ - 2u, 1))
+	{
+		mac030_st16(MAC030_RAM_PTR + ea, res);
+		FLAG_Z = res;
+		M68K_SET_NVC_N00(NFLAG_16(res));
+		return;
+	}
+	uint32 fboff = ea - MEMMAP_FB_MAC;
+	if (__builtin_expect(fboff <= MEMMAP_FB_SIZE - 2u, 1))
+	{
+		mac030_st16(memmap.fb + fboff, res);
+		FLAG_Z = res;
+		M68K_SET_NVC_N00(NFLAG_16(res));
+		return;
+	}
+	mac030_move16_w_slow(ea, res);
+}
+
 static inline __attribute__((always_inline)) void mac030_move32_w_fast(uint ea, uint res)
 {
 	if (__builtin_expect(ea <= MAC030_RAM_SZ - 4u, 1))
@@ -2462,6 +2504,418 @@ static inline __attribute__((always_inline)) void mac030_move32_w_fast(uint ea, 
 		return;
 	}
 	mac030_move32_w_slow(ea, res);
+}
+
+/* Brief 68020/030 index extension word (BIT_8(ext) == 0): pure register math */
+static inline __attribute__((always_inline)) uint mac030_ea_ix_brief(uint An, uint ext)
+{
+	uint Xn = REG_DA[ext >> 12];
+	if (!BIT_B(ext))
+		Xn = MAKE_INT_16(Xn);
+	Xn <<= (ext >> 9) & 3;
+	return An + Xn + MAKE_INT_8(ext);
+}
+
+/* Full 68020/030 index extension word (BIT_8(ext) != 0): cold flash helper */
+static uint __attribute__((noinline, unused)) mac030_get_ea_ix_full(uint An, uint extension)
+{
+	uint Xn = 0, bd = 0, od = 0;
+	USE_CYCLES(m68ki_ea_idx_cycle_table[extension & 0x3f]);
+	if (BIT_7(extension))
+		An = 0;
+	if (!BIT_6(extension)) {
+		Xn = REG_DA[extension >> 12];
+		if (!BIT_B(extension))
+			Xn = MAKE_INT_16(Xn);
+		Xn <<= (extension >> 9) & 3;
+	}
+	if (BIT_5(extension))
+		bd = BIT_4(extension) ? m68ki_read_imm_32() : (uint32)MAKE_INT_16(m68ki_read_imm_16());
+	if (!(extension & 7))
+		return An + bd + Xn;
+	if (BIT_1(extension))
+		od = BIT_0(extension) ? m68ki_read_imm_32() : (uint32)MAKE_INT_16(m68ki_read_imm_16());
+	if (BIT_2(extension))
+		return m68ki_read_32(An + bd) + Xn + od;
+	return m68ki_read_32(An + bd + Xn) + od;
+}
+
+static inline __attribute__((always_inline)) void mac030_move8_d_fast(uint ea)
+{
+	if (__builtin_expect(ea < MAC030_RAM_SZ, 1))
+	{
+		uint res = MAC030_RAM_PTR[ea];
+		uint *r_dst = &DX;
+		*r_dst = MASK_OUT_BELOW_8(*r_dst) | res;
+		FLAG_Z = res;
+		M68K_SET_NVC_N00(NFLAG_8(res));
+		return;
+	}
+	mac030_move8_d_slow(ea);
+}
+
+static void __attribute__((noinline, unused)) mac030_move8_slow(uint src, uint dst)
+{
+	uint res = m68ki_read_8(src);
+	m68ki_write_8(dst, res);
+	FLAG_Z = res;
+	M68K_SET_NVC_N00(NFLAG_8(res));
+}
+
+static inline __attribute__((always_inline)) void mac030_move8_fast(uint src, uint dst)
+{
+	if (__builtin_expect(src < MAC030_RAM_SZ && dst < MAC030_RAM_SZ, 1))
+	{
+		uint res = MAC030_RAM_PTR[src];
+		MAC030_RAM_PTR[dst] = (unsigned char)res;
+		FLAG_Z = res;
+		M68K_SET_NVC_N00(NFLAG_8(res));
+		return;
+	}
+	mac030_move8_slow(src, dst);
+}
+
+static void __attribute__((noinline, unused)) mac030_cmp8_slow(uint ea)
+{
+	uint src = m68ki_read_8(ea);
+	uint dst = MASK_OUT_ABOVE_8(DX);
+	uint res = dst - src;
+	FLAG_Z = MASK_OUT_ABOVE_8(res);
+	M68K_SET_NVC(NFLAG_8(res), VFLAG_SUB_8(src, dst, res), CFLAG_8(res));
+}
+
+static inline __attribute__((always_inline)) void mac030_cmp8_fast(uint ea)
+{
+	if (__builtin_expect(ea < MAC030_RAM_SZ, 1))
+	{
+		uint src = MAC030_RAM_PTR[ea];
+		uint dst = MASK_OUT_ABOVE_8(DX);
+		uint res = dst - src;
+		FLAG_Z = MASK_OUT_ABOVE_8(res);
+		M68K_SET_NVC(NFLAG_8(res), VFLAG_SUB_8(src, dst, res), CFLAG_8(res));
+		return;
+	}
+	mac030_cmp8_slow(ea);
+}
+
+static void __attribute__((noinline, unused)) mac030_cmp16_slow(uint ea)
+{
+	uint src = m68ki_read_16(ea);
+	uint dst = MASK_OUT_ABOVE_16(DX);
+	uint res = dst - src;
+	FLAG_Z = MASK_OUT_ABOVE_16(res);
+	M68K_SET_NVC(NFLAG_16(res), VFLAG_SUB_16(src, dst, res), CFLAG_16(res));
+}
+
+static inline __attribute__((always_inline)) void mac030_cmp16_fast(uint ea)
+{
+	if (__builtin_expect(ea <= MAC030_RAM_SZ - 2u, 1))
+	{
+		uint src = mac030_be16(MAC030_RAM_PTR + ea);
+		uint dst = MASK_OUT_ABOVE_16(DX);
+		uint res = dst - src;
+		FLAG_Z = MASK_OUT_ABOVE_16(res);
+		M68K_SET_NVC(NFLAG_16(res), VFLAG_SUB_16(src, dst, res), CFLAG_16(res));
+		return;
+	}
+	mac030_cmp16_slow(ea);
+}
+
+static void __attribute__((noinline, unused)) mac030_cmp32_slow(uint ea)
+{
+	uint src = m68ki_read_32(ea);
+	uint dst = DX;
+	uint res = dst - src;
+	FLAG_Z = MASK_OUT_ABOVE_32(res);
+	M68K_SET_NVC(NFLAG_32(res), VFLAG_SUB_32(src, dst, res), CFLAG_SUB_32(src, dst, res));
+}
+
+static inline __attribute__((always_inline)) void mac030_cmp32_fast(uint ea)
+{
+	if (__builtin_expect(ea <= MAC030_RAM_SZ - 4u, 1))
+	{
+		uint src = mac030_be32(MAC030_RAM_PTR + ea);
+		uint dst = DX;
+		uint res = dst - src;
+		FLAG_Z = MASK_OUT_ABOVE_32(res);
+		M68K_SET_NVC(NFLAG_32(res), VFLAG_SUB_32(src, dst, res), CFLAG_SUB_32(src, dst, res));
+		return;
+	}
+	mac030_cmp32_slow(ea);
+}
+
+static void __attribute__((noinline, unused)) mac030_cmpa16_slow(uint ea)
+{
+	uint src = MAKE_INT_16(m68ki_read_16(ea));
+	uint dst = AX;
+	uint res = dst - src;
+	FLAG_Z = MASK_OUT_ABOVE_32(res);
+	M68K_SET_NVC(NFLAG_32(res), VFLAG_SUB_32(src, dst, res), CFLAG_SUB_32(src, dst, res));
+}
+
+static inline __attribute__((always_inline)) void mac030_cmpa16_fast(uint ea)
+{
+	if (__builtin_expect(ea <= MAC030_RAM_SZ - 2u, 1))
+	{
+		uint src = MAKE_INT_16(mac030_be16(MAC030_RAM_PTR + ea));
+		uint dst = AX;
+		uint res = dst - src;
+		FLAG_Z = MASK_OUT_ABOVE_32(res);
+		M68K_SET_NVC(NFLAG_32(res), VFLAG_SUB_32(src, dst, res), CFLAG_SUB_32(src, dst, res));
+		return;
+	}
+	mac030_cmpa16_slow(ea);
+}
+
+static void __attribute__((noinline, unused)) mac030_cmpa32_slow(uint ea)
+{
+	uint src = m68ki_read_32(ea);
+	uint dst = AX;
+	uint res = dst - src;
+	FLAG_Z = MASK_OUT_ABOVE_32(res);
+	M68K_SET_NVC(NFLAG_32(res), VFLAG_SUB_32(src, dst, res), CFLAG_SUB_32(src, dst, res));
+}
+
+static inline __attribute__((always_inline)) void mac030_cmpa32_fast(uint ea)
+{
+	if (__builtin_expect(ea <= MAC030_RAM_SZ - 4u, 1))
+	{
+		uint src = mac030_be32(MAC030_RAM_PTR + ea);
+		uint dst = AX;
+		uint res = dst - src;
+		FLAG_Z = MASK_OUT_ABOVE_32(res);
+		M68K_SET_NVC(NFLAG_32(res), VFLAG_SUB_32(src, dst, res), CFLAG_SUB_32(src, dst, res));
+		return;
+	}
+	mac030_cmpa32_slow(ea);
+}
+
+static void __attribute__((noinline, unused)) mac030_tst8_slow(uint ea)
+{
+	uint res = m68ki_read_8(ea);
+	FLAG_Z = res;
+	M68K_SET_NVC_N00(NFLAG_8(res));
+}
+
+static inline __attribute__((always_inline)) void mac030_tst8_fast(uint ea)
+{
+	if (__builtin_expect(ea < MAC030_RAM_SZ, 1))
+	{
+		uint res = MAC030_RAM_PTR[ea];
+		FLAG_Z = res;
+		M68K_SET_NVC_N00(NFLAG_8(res));
+		return;
+	}
+	mac030_tst8_slow(ea);
+}
+
+static void __attribute__((noinline, unused)) mac030_tst16_slow(uint ea)
+{
+	uint res = m68ki_read_16(ea);
+	FLAG_Z = res;
+	M68K_SET_NVC_N00(NFLAG_16(res));
+}
+
+static inline __attribute__((always_inline)) void mac030_tst16_fast(uint ea)
+{
+	if (__builtin_expect(ea <= MAC030_RAM_SZ - 2u, 1))
+	{
+		uint res = mac030_be16(MAC030_RAM_PTR + ea);
+		FLAG_Z = res;
+		M68K_SET_NVC_N00(NFLAG_16(res));
+		return;
+	}
+	mac030_tst16_slow(ea);
+}
+
+static void __attribute__((noinline, unused)) mac030_tst32_slow(uint ea)
+{
+	uint res = m68ki_read_32(ea);
+	FLAG_Z = res;
+	M68K_SET_NVC_N00(NFLAG_32(res));
+}
+
+static inline __attribute__((always_inline)) void mac030_tst32_fast(uint ea)
+{
+	if (__builtin_expect(ea <= MAC030_RAM_SZ - 4u, 1))
+	{
+		uint res = mac030_be32(MAC030_RAM_PTR + ea);
+		FLAG_Z = res;
+		M68K_SET_NVC_N00(NFLAG_32(res));
+		return;
+	}
+	mac030_tst32_slow(ea);
+}
+
+static void __attribute__((noinline, unused)) mac030_cmpi8_slow(uint ea, uint src)
+{
+	uint dst = m68ki_read_8(ea);
+	uint res = dst - src;
+	FLAG_Z = MASK_OUT_ABOVE_8(res);
+	M68K_SET_NVC(NFLAG_8(res), VFLAG_SUB_8(src, dst, res), CFLAG_8(res));
+}
+
+static inline __attribute__((always_inline)) void mac030_cmpi8_fast(uint ea, uint src)
+{
+	if (__builtin_expect(ea < MAC030_RAM_SZ, 1))
+	{
+		uint dst = MAC030_RAM_PTR[ea];
+		uint res = dst - src;
+		FLAG_Z = MASK_OUT_ABOVE_8(res);
+		M68K_SET_NVC(NFLAG_8(res), VFLAG_SUB_8(src, dst, res), CFLAG_8(res));
+		return;
+	}
+	mac030_cmpi8_slow(ea, src);
+}
+
+static void __attribute__((noinline, unused)) mac030_cmpi16_slow(uint ea, uint src)
+{
+	uint dst = m68ki_read_16(ea);
+	uint res = dst - src;
+	FLAG_Z = MASK_OUT_ABOVE_16(res);
+	M68K_SET_NVC(NFLAG_16(res), VFLAG_SUB_16(src, dst, res), CFLAG_16(res));
+}
+
+static inline __attribute__((always_inline)) void mac030_cmpi16_fast(uint ea, uint src)
+{
+	if (__builtin_expect(ea <= MAC030_RAM_SZ - 2u, 1))
+	{
+		uint dst = mac030_be16(MAC030_RAM_PTR + ea);
+		uint res = dst - src;
+		FLAG_Z = MASK_OUT_ABOVE_16(res);
+		M68K_SET_NVC(NFLAG_16(res), VFLAG_SUB_16(src, dst, res), CFLAG_16(res));
+		return;
+	}
+	mac030_cmpi16_slow(ea, src);
+}
+
+static void __attribute__((noinline, unused)) mac030_cmpi32_slow(uint ea, uint src)
+{
+	uint dst = m68ki_read_32(ea);
+	uint res = dst - src;
+	FLAG_Z = MASK_OUT_ABOVE_32(res);
+	M68K_SET_NVC(NFLAG_32(res), VFLAG_SUB_32(src, dst, res), CFLAG_SUB_32(src, dst, res));
+}
+
+static inline __attribute__((always_inline)) void mac030_cmpi32_fast(uint ea, uint src)
+{
+	if (__builtin_expect(ea <= MAC030_RAM_SZ - 4u, 1))
+	{
+		uint dst = mac030_be32(MAC030_RAM_PTR + ea);
+		uint res = dst - src;
+		FLAG_Z = MASK_OUT_ABOVE_32(res);
+		M68K_SET_NVC(NFLAG_32(res), VFLAG_SUB_32(src, dst, res), CFLAG_SUB_32(src, dst, res));
+		return;
+	}
+	mac030_cmpi32_slow(ea, src);
+}
+
+static void __attribute__((noinline, unused)) mac030_and32_er_slow(uint ea)
+{
+	uint res = DX &= m68ki_read_32(ea);
+	FLAG_Z = res;
+	M68K_SET_NVC_N00(NFLAG_32(res));
+}
+
+static inline __attribute__((always_inline)) void mac030_and32_er_fast(uint ea)
+{
+	if (__builtin_expect(ea <= MAC030_RAM_SZ - 4u, 1))
+	{
+		uint res = DX &= mac030_be32(MAC030_RAM_PTR + ea);
+		FLAG_Z = res;
+		M68K_SET_NVC_N00(NFLAG_32(res));
+		return;
+	}
+	mac030_and32_er_slow(ea);
+}
+
+static void __attribute__((noinline, unused)) mac030_add32_er_slow(uint ea)
+{
+	uint *r_dst = &DX;
+	uint src = m68ki_read_32(ea);
+	uint dst = *r_dst;
+	uint res = src + dst;
+	M68K_SET_NVCX(NFLAG_32(res), VFLAG_ADD_32(src, dst, res), CFLAG_ADD_32(src, dst, res));
+	FLAG_Z = MASK_OUT_ABOVE_32(res);
+	*r_dst = FLAG_Z;
+}
+
+static inline __attribute__((always_inline)) void mac030_add32_er_fast(uint ea)
+{
+	if (__builtin_expect(ea <= MAC030_RAM_SZ - 4u, 1))
+	{
+		uint *r_dst = &DX;
+		uint src = mac030_be32(MAC030_RAM_PTR + ea);
+		uint dst = *r_dst;
+		uint res = src + dst;
+		M68K_SET_NVCX(NFLAG_32(res), VFLAG_ADD_32(src, dst, res), CFLAG_ADD_32(src, dst, res));
+		FLAG_Z = MASK_OUT_ABOVE_32(res);
+		*r_dst = FLAG_Z;
+		return;
+	}
+	mac030_add32_er_slow(ea);
+}
+
+static void __attribute__((noinline, unused)) mac030_sub32_er_slow(uint ea)
+{
+	uint *r_dst = &DX;
+	uint src = m68ki_read_32(ea);
+	uint dst = *r_dst;
+	uint res = dst - src;
+	M68K_SET_NVCX(NFLAG_32(res), VFLAG_SUB_32(src, dst, res), CFLAG_SUB_32(src, dst, res));
+	FLAG_Z = MASK_OUT_ABOVE_32(res);
+	*r_dst = FLAG_Z;
+}
+
+static inline __attribute__((always_inline)) void mac030_sub32_er_fast(uint ea)
+{
+	if (__builtin_expect(ea <= MAC030_RAM_SZ - 4u, 1))
+	{
+		uint *r_dst = &DX;
+		uint src = mac030_be32(MAC030_RAM_PTR + ea);
+		uint dst = *r_dst;
+		uint res = dst - src;
+		M68K_SET_NVCX(NFLAG_32(res), VFLAG_SUB_32(src, dst, res), CFLAG_SUB_32(src, dst, res));
+		FLAG_Z = MASK_OUT_ABOVE_32(res);
+		*r_dst = FLAG_Z;
+		return;
+	}
+	mac030_sub32_er_slow(ea);
+}
+
+static void __attribute__((noinline, unused)) mac030_move32_d_ix_slow(uint An, uint ext)
+{
+	mac030_move32_d_slow(mac030_get_ea_ix_full(An, ext));
+}
+
+static void __attribute__((noinline, unused)) mac030_move16_d_ix_slow(uint An, uint ext)
+{
+	mac030_move16_d_slow(mac030_get_ea_ix_full(An, ext));
+}
+
+static void __attribute__((noinline, unused)) mac030_and32_er_ix_slow(uint An, uint ext)
+{
+	mac030_and32_er_slow(mac030_get_ea_ix_full(An, ext));
+}
+
+static void __attribute__((noinline, unused)) mac030_lea_ix_slow(uint An, uint ext)
+{
+	AX = mac030_get_ea_ix_full(An, ext);
+}
+
+static void __attribute__((noinline, unused)) mac030_move32_w_ix_slow(uint An, uint ext, uint res)
+{
+	mac030_move32_w_slow(mac030_get_ea_ix_full(An, ext), res);
+}
+
+static void __attribute__((noinline, unused)) mac030_move16_w_ix_slow(uint An, uint ext, uint res)
+{
+	mac030_move16_w_slow(mac030_get_ea_ix_full(An, ext), res);
+}
+
+static void __attribute__((noinline, unused)) mac030_move8_w_ix_slow(uint An, uint ext, uint res)
+{
+	mac030_move8_w_slow(mac030_get_ea_ix_full(An, ext), res);
 }
 
 extern int mac030_atrap_ok;
@@ -2724,7 +3178,9 @@ static inline int mac030_dispatch_atrap(uint op)
 			REG_SP = sp;
 			mac030_st32(MAC030_RAM_PTR + sp, REG_PC);
 		}
-		/* Match ROM dispatcher's final move.l (A7)+, D2 flags */
+		/* Match ROM dispatcher's subi.w #$AC00, D2 (sets X=1 without auto-pop,
+		 * X=0 with auto-pop) and final move.l (A7)+, D2 flags. */
+		FLAG_X = (op & 0x0400u) ? XFLAG_CLEAR : XFLAG_SET;
 		uint d2 = REG_D[2];
 		FLAG_Z = d2;
 		M68K_SET_NVC_N00(NFLAG_32(d2));
@@ -2829,6 +3285,9 @@ static inline void m68ki_exception_1010(void)
 					 m68ki_disassemble_quick(ADDRESS_68K(REG_PPC))));
 #endif
 
+#if MAC030_GREG_BUILD
+	REG_PPC = REG_PC - 2;
+#endif
 	sr = m68ki_init_exception();
 	m68ki_stack_frame_0000(REG_PPC, sr, EXCEPTION_1010);
 	m68ki_jump_vector(EXCEPTION_1010);
@@ -2848,6 +3307,9 @@ static inline void m68ki_exception_1111(void)
 					 m68ki_disassemble_quick(ADDRESS_68K(REG_PPC))));
 #endif
 
+#if MAC030_GREG_BUILD
+	REG_PPC = REG_PC - 2;
+#endif
 	sr = m68ki_init_exception();
 	m68ki_stack_frame_0000(REG_PPC, sr, EXCEPTION_1111);
 	m68ki_jump_vector(EXCEPTION_1111);
@@ -2865,6 +3327,9 @@ static inline void m68ki_exception_illegal(void)
 {
 	uint sr;
 
+#if MAC030_GREG_BUILD
+	REG_PPC = REG_PC - 2;
+#endif
 	M68K_DO_LOG((M68K_LOG_FILEHANDLE "%s at %08x: illegal instruction %04x (%s)\n",
 				 m68ki_cpu_names[CPU_TYPE], ADDRESS_68K(REG_PPC), REG_IR,
 				 m68ki_disassemble_quick(ADDRESS_68K(REG_PPC))));

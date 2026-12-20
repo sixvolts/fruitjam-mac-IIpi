@@ -169,6 +169,15 @@ set_source_files_properties(${MU_DIR}/Musashi/m68kcpu.c ${MAC030_GEN}/m68kops.c
   PROPERTIES COMPILE_OPTIONS "-include;${MAC030_DIR}/pico/sram_hot.h")
 # The handlers keep the CPU state in registers (Musashi/m68kcpu.h, m68kexec.c)
 set_source_files_properties(${MAC030_GEN}/m68kops.c PROPERTIES COMPILE_DEFINITIONS MAC030_GREG_FILE=1)
+if (NOT MAC030_COUNT_INSNS)
+  # Rewrite SRAM leaf handlers' exits into inline threaded dispatch (or b.w mac030_dispatch_next)
+  set_property(SOURCE ${MU_DIR}/m68kexec.c APPEND PROPERTY COMPILE_DEFINITIONS MAC030_TAIL_DISPATCH=1)
+  set_property(SOURCE ${MAC030_GEN}/m68kops.c APPEND PROPERTY COMPILE_OPTIONS
+    "-wrapper" "${CMAKE_CURRENT_SOURCE_DIR}/tools/tail_dispatch_wrap.py")
+  set_property(SOURCE ${MAC030_GEN}/m68kops.c APPEND PROPERTY OBJECT_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/tail_dispatch.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/tools/tail_dispatch_wrap.py")
+endif()
 
 set(BII_NAMES emul_op rom_patches sony disk cdrom video slot_rom adb xpram timer
     macos_util rsrc_patches user_strings main prefs prefs_items audio)

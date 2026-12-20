@@ -50,6 +50,9 @@ extern bool InitAll(const char *vmdir);
 static const char *until_app;
 static double timeout_s = 0;
 static const char *png_path;
+static const char *ophist_path;
+static uint64_t ophist_buf[65536];
+extern "C" uint64_t *mac030_ophist;
 static uint64_t start_us;
 
 extern "C" uint64_t mac030_now_us(void)
@@ -143,6 +146,16 @@ static void finish(int code, const char *why)
 	if (png_path)
 		fprintf(stderr, "mac030-host: screen (%u-bit) %s %s\n", (unsigned)mac030_scan.depth,
 			write_png(png_path) ? "written to" : "NOT written to", png_path);
+	if (ophist_path) {
+		FILE *hf = fopen(ophist_path, "w");
+		if (hf) {
+			for (unsigned op = 0; op < 65536; op++)
+				if (ophist_buf[op])
+					fprintf(hf, "%04x %llu\n", op, (unsigned long long)ophist_buf[op]);
+			fclose(hf);
+			fprintf(stderr, "mac030-host: opcode histogram written to %s\n", ophist_path);
+		}
+	}
 	exit(code);
 }
 
@@ -259,7 +272,7 @@ extern "C" void mac030_quit(int why)
 int main(int argc, char **argv)
 {
 	if (argc < 3) {
-		fprintf(stderr, "usage: mac030-host ROM030.bin DIR [--until-app NAME] [--timeout SECONDS] [--png FILE] [--png-every TICKS] [--return-at SECONDS]\n");
+		fprintf(stderr, "usage: mac030-host ROM030.bin DIR [--until-app NAME] [--timeout SECONDS] [--png FILE] [--png-every TICKS] [--return-at SECONDS] [--ophist FILE]\n");
 		return 1;
 	}
 	for (int i = 3; i + 1 < argc; i += 2) {
@@ -270,6 +283,7 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--restart")) restart = atoi(argv[i + 1]) ? 1 : 0;
 		else if (!strcmp(argv[i], "--png-every")) png_every = atoi(argv[i + 1]);
 		else if (!strcmp(argv[i], "--sound")) sound = atoi(argv[i + 1]) != 0;
+		else if (!strcmp(argv[i], "--ophist")) { ophist_path = argv[i + 1]; mac030_ophist = ophist_buf; }
 		else { fprintf(stderr, "mac030-host: unknown option %s\n", argv[i]); return 1; }
 	}
 	start_us = mac030_now_us();

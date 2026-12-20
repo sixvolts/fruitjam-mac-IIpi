@@ -1040,15 +1040,15 @@ void m68k_set_cpu_type(unsigned int cpu_type)
 
 #if MAC030_GREG_BUILD
 /* mac030: the instruction loop (m68kexec.c) keeps the CPU state in r4-r6 and
- * r8 and never saves them; save the caller's values around it (r9 keeps the
- * stack 8-byte aligned) */
+ * r8-r9; save all callee-saved regs (plus r3 for 8-byte stack alignment)
+ * around it. */
 void m68ki_run_greg(void);
 static void __attribute__((naked, noinline, section(".time_critical.m68ki_run_tramp"))) m68ki_run_tramp(void)
 {
 	__asm__ volatile(
-		"push {r4, r5, r6, r8, r9, lr}\n"
+		"push {r3, r4, r5, r6, r7, r8, r9, r10, r11, lr}\n"
 		"bl m68ki_run_greg\n"
-		"pop {r4, r5, r6, r8, r9, pc}\n");
+		"pop {r3, r4, r5, r6, r7, r8, r9, r10, r11, pc}\n");
 }
 #endif
 
