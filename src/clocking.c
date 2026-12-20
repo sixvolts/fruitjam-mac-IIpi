@@ -117,6 +117,9 @@ static void set_psram_timing(void) {
 
 #ifdef PSRAM_CLKDIV
     clockDivider = PSRAM_CLKDIV;
+#elif MAC030_288MHZ
+    // 144MHz PSRAM (/2 at 288MHz) with auto RXDELAY=4; override with -DPSRAM_CLKDIV=3 for in-spec 96MHz
+    clockDivider = 2;
 #endif
 #ifdef PSRAM_RXDELAY
     rxDelay = PSRAM_RXDELAY;

@@ -69,7 +69,7 @@ option(PROFILE "Sample core 1 PCs after boot and dump them on the UART (tools/pr
 
 # QMI and core voltage overrides for overclocking experiments.  Empty keeps
 # the defaults in src/clocking.c.
-set(PSRAM_CLKDIV "" CACHE STRING "PSRAM QMI clock divider (default: fastest within 133MHz)")
+set(PSRAM_CLKDIV "" CACHE STRING "PSRAM QMI clock divider (default: 2 -> 144MHz at 288MHz, 132MHz at 264MHz; use 3 for 96MHz)")
 set(PSRAM_RXDELAY "" CACHE STRING "PSRAM QMI RX delay in half system clocks (default: at least 6.67ns)")
 set(FLASH_CLKDIV "" CACHE STRING "Flash QMI clock divider after clock setup (default: 3 at 288MHz, 2 at 264MHz)")
 set(FLASH_RXDELAY "" CACHE STRING "Flash QMI RX delay after clock setup (default: 3 at 288MHz, 2 at 264MHz)")

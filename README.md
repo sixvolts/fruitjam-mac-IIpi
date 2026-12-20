@@ -174,24 +174,24 @@ and takes a few minutes.  If you cloned without `--recursive`, run
 
 Settings for CMake go after `--`, for example:
 
+* `./build.sh -- -DPSRAM_CLKDIV=3` drops PSRAM from 144MHz to 96MHz (inside the
+  APS6404L's 133MHz rating) at 288MHz `clk_sys` if a board shows PSRAM
+  instability.
 * `./build.sh -- -DMAC030_288MHZ=OFF` lowers `clk_sys` to 264MHz (1.20V core,
   132MHz flash and PSRAM) if a board prefers less core overclock.
-* `./build.sh -- -DPSRAM_CLKDIV=2` overclocks PSRAM to 144MHz at 288MHz
-  `clk_sys` (11MHz past the APS6404L's 133MHz rating) for a small extra
-  graphics boost; stability varies by chip.  Leave Flash at its default 96MHz
-  (`FLASH_CLKDIV=3`) — 144MHz Flash fails on some boards.
 * `./build.sh -- -DMAC030_CHIME=` builds without the startup chime;
   `-DMAC030_CHIME=/path/to/chime.wav` uses a different sound (8- or 16-bit
   PCM, any rate).
 * `CMakeLists.txt` lists the others.
 
-**About overclocking:** the Mac IIpi runs the RP2350 at 288MHz by default
-(576MHz USB PLL, 1.25V core), well above its rated 150MHz, while keeping both
-Flash and PSRAM safely inside their 133MHz rating at 96MHz (`CLKDIV=3`).  Like
-overclocking a PC, running above rated clocks may shorten the chip's life by an
-amount nobody can say, and stability may vary from chip to chip (try
-`-DMAC030_288MHZ=OFF` for 264MHz / 1.20V if needed).  Use it at your own
-discretion.
+**About overclocking:** by default the Mac IIpi runs the RP2350 at 288MHz
+(576MHz USB PLL, 1.25V core, well above its rated 150MHz), PSRAM at 144MHz
+(`PSRAM_CLKDIV=2`, 11MHz past the APS6404L's 133MHz rating), and Flash safely
+in spec at 96MHz (`FLASH_CLKDIV=3` — 144MHz Flash fails on some boards).  Like
+overclocking a PC, running above rated clocks may shorten component life by an
+amount nobody can say, and stability varies from board to board (try
+`-DPSRAM_CLKDIV=3` for 96MHz PSRAM or `-DMAC030_288MHZ=OFF` for 264MHz / 1.20V
+if needed).  Use it at your own discretion.
 
 ### Debug output
 
