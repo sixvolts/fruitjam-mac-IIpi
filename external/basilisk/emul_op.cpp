@@ -55,6 +55,7 @@ extern "C" void mac030_rtc_flush(void);			// mac030: rtc_board.cpp
 extern "C" void mac030_xpram_poll(void);		// mac030: xpram_board.cpp
 extern void mac030_shut_down(void);			// mac030: platform.cpp
 extern "C" void mac030_chime_trigger(void);		// mac030: chime.c
+extern "C" void mac030_serial_reset(void);		// mac030: serial_board.cpp
 static bool adb_pending_before_start;
 
 void PlayStartupSound();
@@ -98,6 +99,7 @@ void EmulOp(uint16 opcode, M68kRegisters *r)
 			mac030_xpram_poll();
 			mac030_rtc_flush();
 			adb_pending_before_start = false;
+			mac030_serial_reset();
 #endif
 			CDROMRemount(); // for System 7.x
 			TimerReset();

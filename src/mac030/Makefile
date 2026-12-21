@@ -24,8 +24,8 @@ LIB_OBJS := $(BII_SRCS:%=$(B)/bii_%.o) $(B)/basilisk_glue.o \
 
 # The portable board layer shared by prep030, mac030-host and the firmware
 # (files_stdio is the host's file layer; the firmware uses pico/files_fatfs.c)
-BOARD_CXX := sys_board prefs_board xpram_board strings_board stubs platform timer_board rtc_board video_board audio_board
-BOARD_C   := clock rom030 optable files_stdio adb_keymap scan sound_ring disks msgscreen chime chime_none
+BOARD_CXX := sys_board prefs_board xpram_board strings_board stubs platform timer_board rtc_board video_board audio_board serial_board
+BOARD_C   := clock rom030 optable files_stdio adb_keymap scan sound_ring modem wifi_cfg disks msgscreen chime chime_none
 BOARD_OBJS := $(BOARD_CXX:%=$(B)/b_%.o) $(BOARD_C:%=$(B)/b_%.o)
 
 all: lib board
@@ -91,11 +91,13 @@ $(B)/rom030_dump: ../../tools/prep030/rom030_dump.c rom030.c rom030.h | $(B)
 
 # The board layer as a desktop program
 mac030-host: $(B)/mac030-host
-$(B)/mac030-host: ../../tools/mac030-host/main.cpp $(B)/libbasilisk.a $(BOARD_OBJS) scan.h
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -o $@ ../../tools/mac030-host/main.cpp $(BOARD_OBJS) $(B)/libbasilisk.a
+$(B)/modem_tcp.o: ../../tools/mac030-host/modem_tcp.c ../../tools/mac030-host/modem_tcp.h modem.h | $(B)
+	$(CC) $(CPPFLAGS) $(BOARD_CFLAGS) -c -o $@ $<
+$(B)/mac030-host: ../../tools/mac030-host/main.cpp $(B)/modem_tcp.o $(B)/libbasilisk.a $(BOARD_OBJS) scan.h
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -I../../tools/mac030-host -o $@ ../../tools/mac030-host/main.cpp $(B)/modem_tcp.o $(BOARD_OBJS) $(B)/libbasilisk.a
 
 # Host unit tests: each prints "<name>: ok" and exits 0
-TESTS := memmap_test clock_test timer_poll_test optable_test atrap_test sane_test cpu_flags_test cpu_ops_test glue_mem_test sys_test sys_short_test cdrom_test xpram_test rom030_test adb_keymap_test kbd_queue_test video_test accessor_test scan_test dott_blit_test dott_masked_test dott_mix_test wc2_blit_test sound_ring_test disks_test msgscreen_test chime_test
+TESTS := memmap_test clock_test timer_poll_test optable_test atrap_test sane_test cpu_flags_test cpu_ops_test glue_mem_test sys_test sys_short_test cdrom_test xpram_test rom030_test adb_keymap_test kbd_queue_test video_test accessor_test scan_test dott_blit_test dott_masked_test dott_mix_test wc2_blit_test sound_ring_test modem_test serial_test wifi_cfg_test disks_test msgscreen_test chime_test
 TCFLAGS := -O1 -g -Wall -Wextra -Werror -std=gnu11 -I. -Itests
 # Tests that link Basilisk sources build them like the library (warnings off for Basilisk)
 TXXFLAGS := $(CPPFLAGS) $(CXXFLAGS) -Itests
@@ -163,6 +165,15 @@ $(B)/wc2_blit_test: tests/wc2_blit_test.c wc2_blit.c wc2_blit.h memmap.c memmap.
 
 $(B)/sound_ring_test: tests/sound_ring_test.c sound_ring.c sound_ring.h | $(B)
 	$(CC) $(TCFLAGS) -o $@ tests/sound_ring_test.c sound_ring.c
+
+$(B)/modem_test: tests/modem_test.c modem.c modem.h ../../tools/mac030-host/modem_tcp.c ../../tools/mac030-host/modem_tcp.h | $(B)
+	$(CC) $(TCFLAGS) -I../../tools/mac030-host -o $@ tests/modem_test.c modem.c ../../tools/mac030-host/modem_tcp.c
+
+$(B)/serial_test: tests/serial_test.cpp serial_board.cpp serial_board.h $(B)/b_modem.o $(B)/memmap.o | $(B)
+	$(CXX) $(TXXFLAGS) -o $@ tests/serial_test.cpp serial_board.cpp $(B)/b_modem.o $(B)/memmap.o
+
+$(B)/wifi_cfg_test: tests/wifi_cfg_test.c wifi_cfg.c wifi_cfg.h modem.c modem.h esp_proto.h | $(B)
+	$(CC) $(TCFLAGS) -o $@ tests/wifi_cfg_test.c wifi_cfg.c modem.c
 
 $(B)/clock_test: tests/clock_test.c clock.c clock.h | $(B)
 	$(CC) $(TCFLAGS) -o $@ tests/clock_test.c clock.c

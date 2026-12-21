@@ -26,15 +26,7 @@ int16 SCSIComplete(uint32, uint32, uint32) { return -1; }
 uint16 SCSIStat(void) { return 0; }
 int16 SCSIMgrBusy(void) { return 0; }
 
-// Serial
-void SerialInit(void) {}
-void SerialExit(void) {}
-void SerialInterrupt(void) {}
-int16 SerialOpen(uint32, uint32, int) { return openErr_; }
-int16 SerialPrime(uint32, uint32, int) { return openErr_; }
-int16 SerialControl(uint32, uint32, int) { return openErr_; }
-int16 SerialStatus(uint32, uint32, int) { return openErr_; }
-int16 SerialClose(uint32, uint32, int) { return noErr_; }
+// Serial: serial_board.cpp with modem.c
 
 // Ethernet
 void EtherInit(void) {}

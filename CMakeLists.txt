@@ -204,6 +204,7 @@ add_library(mac030_core STATIC
   ${MAC030_DIR}/strings_board.cpp ${MAC030_DIR}/stubs.cpp ${MAC030_DIR}/platform.cpp
   ${MAC030_DIR}/timer_board.cpp ${MAC030_DIR}/rtc_board.cpp ${MAC030_DIR}/video_board.cpp ${MAC030_DIR}/input.cpp
   ${MAC030_DIR}/audio_board.cpp ${MAC030_DIR}/sound_ring.c
+  ${MAC030_DIR}/serial_board.cpp ${MAC030_DIR}/modem.c ${MAC030_DIR}/wifi_cfg.c
   ${MAC030_DIR}/clock.c ${MAC030_DIR}/disks.c ${MAC030_DIR}/msgscreen.c ${MAC030_DIR}/chime.c ${MAC030_CHIME_SRC} ${MAC030_DIR}/rom030.c ${MAC030_DIR}/optable.c
   ${MAC030_DIR}/adb_keymap.c ${MAC030_DIR}/memmap.c ${MAC030_DIR}/sane.c ${MAC030_DIR}/scan.c ${MAC030_DIR}/dott_blit.c ${MAC030_DIR}/dott_mix.c ${MAC030_DIR}/wc2_blit.c
   ${MAC030_DIR}/pico/boot030.cpp
@@ -229,7 +230,7 @@ target_compile_options(mac030_core PRIVATE -Wall -Wextra -Wno-unused-parameter -
 if (TARGET tinyusb_device)
   add_executable(${FIRMWARE}
     src/mac030/pico/main030.c src/mac030/pico/files_fatfs.c src/mac030/pico/video030.c
-    src/mac030/pico/usb_sram.c
+    src/mac030/pico/usb_sram.c src/mac030/pico/esp_spi.c
     src/gtf.c
     src/kbd.c
     src/hid.c

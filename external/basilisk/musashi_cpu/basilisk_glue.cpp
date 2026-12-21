@@ -422,6 +422,7 @@ static void update_frame_buffer(void);
  * slice, including slices run inside Execute68k (no timer threads). */
 #include "clock.h"
 #include "audio_board.h"
+#include "serial_board.h"
 extern bool tick_inhibit;
 extern "C" void mac030_on_60hz(void);
 extern "C" void mac030_on_1hz(void);
@@ -451,6 +452,8 @@ static void MAC030_FAST(mac030_poll)(void)
 	/* mac030: the next sound block, when the DAC's ring has room (audio_board.cpp) */
 	if (__builtin_expect(mac030_audio_want_block(), 0))
 		flags |= INTFLAG_AUDIO;
+	if (__builtin_expect(mac030_serial_poll(now), 0))
+		flags |= INTFLAG_SERIAL;
 	if (__builtin_expect(flags != 0, 0))
 		SetInterruptFlag(flags);
 }

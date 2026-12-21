@@ -30,6 +30,8 @@
 #include "audio_board.h"
 #include "sound_ring.h"
 #include "chime.h"
+#include "serial_board.h"
+#include "modem_tcp.h"
 #include <string>
 #include <sys/mman.h>
 #include <time.h>
@@ -53,7 +55,22 @@ static const char *png_path;
 static const char *ophist_path;
 static uint64_t ophist_buf[65536];
 extern "C" uint64_t *mac030_ophist;
+static modem_tcp_t host_modem_tcp;
 static uint64_t start_us;
+
+static bool parse_host_port(const char *s, char *host, size_t host_size, uint16_t *port)
+{
+	const char *colon = strrchr(s, ':');
+	if (!colon || colon == s || (size_t)(colon - s) >= host_size)
+		return false;
+	memcpy(host, s, (size_t)(colon - s));
+	host[colon - s] = '\0';
+	unsigned long p = strtoul(colon + 1, NULL, 10);
+	if (p == 0 || p > 65535)
+		return false;
+	*port = (uint16_t)p;
+	return true;
+}
 
 extern "C" uint64_t mac030_now_us(void)
 {
@@ -272,9 +289,14 @@ extern "C" void mac030_quit(int why)
 int main(int argc, char **argv)
 {
 	if (argc < 3) {
-		fprintf(stderr, "usage: mac030-host ROM030.bin DIR [--until-app NAME] [--timeout SECONDS] [--png FILE] [--png-every TICKS] [--return-at SECONDS] [--ophist FILE]\n");
+		fprintf(stderr, "usage: mac030-host ROM030.bin DIR [--until-app NAME] [--timeout SECONDS] [--png FILE] [--png-every TICKS] [--return-at SECONDS] [--ophist FILE] [--modem-listen PORT] [--modem-peer HOST:PORT] [--modem-book NUM=HOST:PORT] [--modem-log 1]\n");
 		return 1;
 	}
+	modem_tcp_init(&host_modem_tcp);
+	mac030_modem_t *modem = mac030_serial_modem();
+	mac030_modem_set_transport(modem, modem_tcp_transport(), &host_modem_tcp);
+	uint16_t modem_listen_port = 0;
+
 	for (int i = 3; i + 1 < argc; i += 2) {
 		if (!strcmp(argv[i], "--until-app")) until_app = argv[i + 1];
 		else if (!strcmp(argv[i], "--timeout")) timeout_s = atof(argv[i + 1]);
@@ -284,7 +306,34 @@ int main(int argc, char **argv)
 		else if (!strcmp(argv[i], "--png-every")) png_every = atoi(argv[i + 1]);
 		else if (!strcmp(argv[i], "--sound")) sound = atoi(argv[i + 1]) != 0;
 		else if (!strcmp(argv[i], "--ophist")) { ophist_path = argv[i + 1]; mac030_ophist = ophist_buf; }
-		else { fprintf(stderr, "mac030-host: unknown option %s\n", argv[i]); return 1; }
+		else if (!strcmp(argv[i], "--modem-listen")) modem_listen_port = (uint16_t)atoi(argv[i + 1]);
+		else if (!strcmp(argv[i], "--modem-log")) mac030_modem_set_log(modem, atoi(argv[i + 1]) != 0);
+		else if (!strcmp(argv[i], "--modem-peer")) {
+			char host[64]; uint16_t port = 0;
+			if (!parse_host_port(argv[i + 1], host, sizeof host, &port)) {
+				fprintf(stderr, "mac030-host: bad --modem-peer %s (want HOST:PORT)\n", argv[i + 1]);
+				return 1;
+			}
+			mac030_modem_set_default_peer(modem, host, port);
+		} else if (!strcmp(argv[i], "--modem-book")) {
+			const char *eq = strchr(argv[i + 1], '=');
+			char num[24], host[64]; uint16_t port = 0;
+			if (!eq || eq == argv[i + 1] || (size_t)(eq - argv[i + 1]) >= sizeof num ||
+			    !parse_host_port(eq + 1, host, sizeof host, &port)) {
+				fprintf(stderr, "mac030-host: bad --modem-book %s (want NUM=HOST:PORT)\n", argv[i + 1]);
+				return 1;
+			}
+			memcpy(num, argv[i + 1], (size_t)(eq - argv[i + 1]));
+			num[eq - argv[i + 1]] = '\0';
+			mac030_modem_add_phonebook(modem, num, host, port);
+		} else { fprintf(stderr, "mac030-host: unknown option %s\n", argv[i]); return 1; }
+	}
+	if (modem_listen_port) {
+		if (mac030_modem_listen(modem, modem_listen_port) != 0) {
+			fprintf(stderr, "mac030-host: failed to listen on TCP port %u\n", (unsigned)modem_listen_port);
+			return 1;
+		}
+		fprintf(stderr, "mac030-host: virtual modem listening on TCP port %u\n", (unsigned)modem_listen_port);
 	}
 	start_us = mac030_now_us();
 

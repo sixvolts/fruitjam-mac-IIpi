@@ -43,6 +43,9 @@
 #include "boot030.h"
 #include "rom030.h"
 #include "input.h"
+#include "serial_board.h"
+#include "wifi_cfg.h"
+#include "esp_spi.h"
 #if REMOTE_BOOTSEL
 #include "remote_bootsel.h"
 #endif
@@ -212,6 +215,22 @@ static void core1_main(void)
 
 	if (!mount_sd())
 		stop("No SD card. Put in a FAT card with your disk images in a folder called mac030.");
+	{
+		mac030_wifi_cfg_t wcfg;
+		bool have_wcfg = mac030_wifi_cfg_load(&wcfg, "mac030/wifi.txt");
+		mac030_modem_t *m = mac030_serial_modem();
+		if (esp_spi_init()) {
+			mac030_modem_set_transport(m, esp_spi_transport(), NULL);
+			if (have_wcfg)
+				esp_spi_configure(&wcfg);
+		}
+		if (have_wcfg) {
+			mac030_wifi_cfg_apply_modem(&wcfg, m);
+			printf("mac030: loaded mac030/wifi.txt (wifi=%d ts=%d listen=%u book=%u)\n",
+			       wcfg.has_wifi, wcfg.has_tailscale, (unsigned)wcfg.listen_port,
+			       (unsigned)wcfg.phonebook_count);
+		}
+	}
 	int disks = 0;
 	mf_list("mac030", count_disk, &disks);
 	if (!disks)
