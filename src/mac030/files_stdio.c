@@ -7,7 +7,8 @@
 void *mf_open(const char *path, bool want_write, bool *read_only)
 {
 	FILE *f = want_write ? fopen(path, "r+b") : NULL;
-	*read_only = f == NULL;
+	if (read_only)
+		*read_only = f == NULL;
 	if (!f)
 		f = fopen(path, "rb");
 	return f;

@@ -6,6 +6,7 @@
  * Every startup failure prints one line on the UART and shows a screen; a
  * crash on core 1 shows the "emulator stopped" screen (see isr_hardfault). */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <malloc.h>
 #include <unistd.h>
@@ -92,10 +93,19 @@ void mac030_on_60hz(void)
 	mac030_input_poll();
 }
 
+extern volatile uint32_t sd_retries, sd_failures;	/* the SD card's glue.c */
+
 void mac030_on_1hz(void)
 {
 	mac030_xpram_poll();
 	mac030_rtc_poll();
+	/* A marginal card or socket shows here before it loses anything */
+	static uint32_t sd_seen;
+	if (sd_retries + sd_failures != sd_seen) {
+		sd_seen = sd_retries + sd_failures;
+		printf("mac030: SD card errors: %u retried, %u failed\n",
+		       (unsigned)sd_retries, (unsigned)sd_failures);
+	}
 #if PROFILE
 	static bool profiling;
 	if (!profiling && time_us_64() >= (uint64_t)PROFILE_START_S * 1000000u) {
@@ -193,6 +203,28 @@ static bool mount_sd(void)
 	return true;	/* prefs_board.cpp lists the disks it finds */
 }
 
+/* The modem's link to the ESP32, and mac030/wifi.txt if there is one.  The
+ * settings are over 1KB, so they are on the heap and freed here: core 1's
+ * stack is 4KB, and core1_main's frame stays on it for as long as the Mac runs. */
+static void __attribute__((noinline)) start_modem(void)
+{
+	mac030_wifi_cfg_t *cfg = malloc(sizeof *cfg);
+	bool have_cfg = cfg && mac030_wifi_cfg_load(cfg, "mac030/wifi.txt");
+	mac030_modem_t *m = mac030_serial_modem();
+	if (esp_spi_init()) {
+		mac030_modem_set_transport(m, esp_spi_transport(), NULL);
+		if (have_cfg)
+			esp_spi_configure(cfg);
+	}
+	if (have_cfg) {
+		mac030_wifi_cfg_apply_modem(cfg, m);
+		printf("mac030: loaded mac030/wifi.txt (wifi=%d ts=%d listen=%u book=%u)\n",
+		       cfg->has_wifi, cfg->has_tailscale, (unsigned)cfg->listen_port,
+		       (unsigned)cfg->phonebook_count);
+	}
+	free(cfg);
+}
+
 static void core1_main(void)
 {
 	/* Trap Core 1 stack overflow cleanly via Cortex-M33 MSPLIM */
@@ -215,22 +247,7 @@ static void core1_main(void)
 
 	if (!mount_sd())
 		stop("No SD card. Put in a FAT card with your disk images in a folder called mac030.");
-	{
-		mac030_wifi_cfg_t wcfg;
-		bool have_wcfg = mac030_wifi_cfg_load(&wcfg, "mac030/wifi.txt");
-		mac030_modem_t *m = mac030_serial_modem();
-		if (esp_spi_init()) {
-			mac030_modem_set_transport(m, esp_spi_transport(), NULL);
-			if (have_wcfg)
-				esp_spi_configure(&wcfg);
-		}
-		if (have_wcfg) {
-			mac030_wifi_cfg_apply_modem(&wcfg, m);
-			printf("mac030: loaded mac030/wifi.txt (wifi=%d ts=%d listen=%u book=%u)\n",
-			       wcfg.has_wifi, wcfg.has_tailscale, (unsigned)wcfg.listen_port,
-			       (unsigned)wcfg.phonebook_count);
-		}
-	}
+	start_modem();
 	int disks = 0;
 	mf_list("mac030", count_disk, &disks);
 	if (!disks)

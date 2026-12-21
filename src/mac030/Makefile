@@ -97,7 +97,7 @@ $(B)/mac030-host: ../../tools/mac030-host/main.cpp $(B)/modem_tcp.o $(B)/libbasi
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -I../../tools/mac030-host -o $@ ../../tools/mac030-host/main.cpp $(B)/modem_tcp.o $(BOARD_OBJS) $(B)/libbasilisk.a
 
 # Host unit tests: each prints "<name>: ok" and exits 0
-TESTS := memmap_test clock_test timer_poll_test optable_test atrap_test sane_test cpu_flags_test cpu_ops_test glue_mem_test sys_test sys_short_test cdrom_test xpram_test rom030_test adb_keymap_test kbd_queue_test video_test accessor_test scan_test dott_blit_test dott_masked_test dott_mix_test wc2_blit_test sound_ring_test modem_test serial_test wifi_cfg_test disks_test msgscreen_test chime_test
+TESTS := memmap_test clock_test timer_poll_test optable_test atrap_test sane_test cpu_flags_test cpu_ops_test glue_mem_test sys_test sys_short_test cdrom_test xpram_test rom030_test adb_keymap_test kbd_queue_test video_test accessor_test scan_test dott_blit_test dott_masked_test dott_mix_test wc2_blit_test sound_ring_test modem_test serial_test wifi_cfg_test files_fatfs_test disks_test msgscreen_test chime_test
 TCFLAGS := -O1 -g -Wall -Wextra -Werror -std=gnu11 -I. -Itests
 # Tests that link Basilisk sources build them like the library (warnings off for Basilisk)
 TXXFLAGS := $(CPPFLAGS) $(CXXFLAGS) -Itests
@@ -172,8 +172,14 @@ $(B)/modem_test: tests/modem_test.c modem.c modem.h ../../tools/mac030-host/mode
 $(B)/serial_test: tests/serial_test.cpp serial_board.cpp serial_board.h $(B)/b_modem.o $(B)/memmap.o | $(B)
 	$(CXX) $(TXXFLAGS) -o $@ tests/serial_test.cpp serial_board.cpp $(B)/b_modem.o $(B)/memmap.o
 
-$(B)/wifi_cfg_test: tests/wifi_cfg_test.c wifi_cfg.c wifi_cfg.h modem.c modem.h esp_proto.h | $(B)
-	$(CC) $(TCFLAGS) -o $@ tests/wifi_cfg_test.c wifi_cfg.c modem.c
+$(B)/wifi_cfg_test: tests/wifi_cfg_test.c wifi_cfg.c wifi_cfg.h modem.c modem.h esp_proto.h files_stdio.c files.h | $(B)
+	$(CC) $(TCFLAGS) -o $@ tests/wifi_cfg_test.c wifi_cfg.c modem.c files_stdio.c
+
+# The board's file layer with the real FatFs and glue.c, on a RAM card
+SDFAT := ../../external/no-OS-FatFS-SD-SPI-RPi-Pico/FatFs_SPI
+FATFS := $(SDFAT)/ff15/source
+$(B)/files_fatfs_test: tests/files_fatfs_test.c pico/files_fatfs.c files.h $(SDFAT)/src/glue.c $(wildcard tests/fatfs_shim/*.h tests/fatfs_shim/*/*.h) | $(B)
+	$(CC) -O1 -g -w -std=gnu11 -Itests/fatfs_shim -I. -Itests -I$(FATFS) -o $@ tests/files_fatfs_test.c pico/files_fatfs.c $(SDFAT)/src/glue.c $(FATFS)/ff.c $(FATFS)/ffunicode.c
 
 $(B)/clock_test: tests/clock_test.c clock.c clock.h | $(B)
 	$(CC) $(TCFLAGS) -o $@ tests/clock_test.c clock.c

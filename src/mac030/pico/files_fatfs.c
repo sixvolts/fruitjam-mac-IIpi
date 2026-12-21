@@ -7,6 +7,7 @@
 #include <malloc.h>
 #include <unistd.h>
 #include "ff.h"
+#include "diskio.h"
 #include "pico.h"
 #include "files.h"
 
@@ -29,7 +30,31 @@ static size_t heap_free_bytes(void)
 typedef struct {
 	FIL f;	/* first, so mf_close can free the FIL pointer */
 	DWORD *clmt;
+	FSIZE_t size;		/* never changes, and nor do its clusters */
+	DWORD sclust;
+	bool rw;
+	char path[];
 } open_file_t;
+
+/* FatFs refuses every later call on a file that had a disk error, so open it
+ * again.  Not if the card has gone: FatFs would set up whatever card is there
+ * now, which may not be the one it was. */
+static bool reopen(open_file_t *o)
+{
+	if (disk_status(0) & (STA_NOINIT | STA_NODISK))
+		return false;
+	FRESULT fr = f_close(&o->f);
+	if (fr != FR_OK && fr != FR_INVALID_OBJECT)	/* the latter: closed by a try before */
+		return false;
+	if (f_open(&o->f, o->path, FA_READ | (o->rw ? FA_WRITE : 0)) != FR_OK)
+		return false;
+	if (f_size(&o->f) != o->size || o->f.obj.sclust != o->sclust) {
+		f_close(&o->f);
+		return false;
+	}
+	o->f.cltbl = o->clmt;
+	return true;
+}
 
 void *mf_open(const char *path, bool want_write, bool *read_only)
 {
@@ -37,7 +62,7 @@ void *mf_open(const char *path, bool want_write, bool *read_only)
 	if (f_stat(path, &fi) != FR_OK)
 		return NULL;
 	bool rw = want_write && !(fi.fattrib & AM_RDO);
-	open_file_t *o = calloc(1, sizeof *o);
+	open_file_t *o = calloc(1, sizeof *o + strlen(path) + 1);
 	if (!o)
 		return NULL;
 	FIL *f = &o->f;
@@ -79,9 +104,14 @@ void *mf_open(const char *path, bool want_write, bool *read_only)
 			}
 		}
 	}
+	strcpy(o->path, path);
+	o->size = f_size(f);
+	o->sclust = f->obj.sclust;
+	o->rw = rw;
 	if (!f->cltbl)
 		printf("mac030: %s: too fragmented for fast seek (%u words needed)\n", path, (unsigned)need);
-	*read_only = !rw;
+	if (read_only)
+		*read_only = !rw;
 	return f;
 }
 
@@ -141,38 +171,43 @@ bool __not_in_flash_func(__wrap_spi_transfer)(spi_t *spi, const uint8_t *tx, uin
 #define BOUNCE 4096
 static uint8_t bounce[BOUNCE] __attribute__((aligned(4)));
 
-size_t mf_read(void *f, void *buf, uint64_t off, size_t len)
+/* Add to *DONE the bytes read, up to LEN or the end of the file */
+static FRESULT read_some(FIL *f, uint8_t *buf, uint64_t off, size_t len, size_t *done)
 {
-	if (f_lseek((FIL *)f, (FSIZE_t)off) != FR_OK)
-		return 0;
-	size_t done = 0;
-	while (done < len) {
-		UINT want = len - done < BOUNCE ? (UINT)(len - done) : BOUNCE, n = 0;
-		if (f_read((FIL *)f, bounce, want, &n) != FR_OK)
+	FRESULT fr = f_lseek(f, (FSIZE_t)(off + *done));
+	while (fr == FR_OK && *done < len) {
+		UINT want = len - *done < BOUNCE ? (UINT)(len - *done) : BOUNCE, n = 0;
+		fr = f_read(f, bounce, want, &n);
+		if (fr != FR_OK)
 			break;
-		memcpy((uint8_t *)buf + done, bounce, n);
-		done += n;
+		memcpy(buf + *done, bounce, n);
+		*done += n;
 		if (n < want)
 			break;
 	}
+	return fr;
+}
+
+size_t mf_read(void *f, void *buf, uint64_t off, size_t len)
+{
+	open_file_t *o = (open_file_t *)f;
+	size_t done = 0;
+	if (read_some(&o->f, buf, off, len, &done) != FR_OK && reopen(o))
+		read_some(&o->f, buf, off, len, &done);
 	return done;
 }
 
-size_t mf_write(void *f, const void *buf, uint64_t off, size_t len)
+static FRESULT write_all(FIL *f, const uint8_t *buf, uint64_t off, size_t len, size_t *done)
 {
-	/* Never extend image files or allow fast-seek f_lseek to clamp past EOF */
-	uint64_t fsz = f_size((FIL *)f);
-	if (off > fsz || len > fsz - off)
-		return 0;
-	if (f_lseek((FIL *)f, (FSIZE_t)off) != FR_OK)
-		return 0;
-	size_t done = 0;
-	while (done < len) {
-		UINT want = len - done < BOUNCE ? (UINT)(len - done) : BOUNCE, n = 0;
-		memcpy(bounce, (const uint8_t *)buf + done, want);
-		if (f_write((FIL *)f, bounce, want, &n) != FR_OK)
+	*done = 0;
+	FRESULT fr = f_lseek(f, (FSIZE_t)off);
+	while (fr == FR_OK && *done < len) {
+		UINT want = len - *done < BOUNCE ? (UINT)(len - *done) : BOUNCE, n = 0;
+		memcpy(bounce, buf + *done, want);
+		fr = f_write(f, bounce, want, &n);
+		if (fr != FR_OK)
 			break;
-		done += n;
+		*done += n;
 		if (n < want)
 			break;
 	}
@@ -180,14 +215,29 @@ size_t mf_write(void *f, const void *buf, uint64_t off, size_t len)
 	 * f_sync would only rewrite the directory entry (the image never grows),
 	 * costing an extra card write per Mac write.  A partial sector stays in
 	 * FatFs's buffer until synced, so sync those at once. */
-	if ((off | done) % 512 != 0 && f_sync((FIL *)f) != FR_OK)
+	if (fr == FR_OK && (off | *done) % 512 != 0) {
+		fr = f_sync(f);
+		if (fr != FR_OK)
+			*done = 0;
+	}
+	return fr;
+}
+
+size_t mf_write(void *f, const void *buf, uint64_t off, size_t len)
+{
+	open_file_t *o = (open_file_t *)f;
+	/* Never extend image files or allow fast-seek f_lseek to clamp past EOF */
+	if (off > o->size || len > o->size - off)
 		return 0;
+	size_t done;
+	if (write_all(&o->f, buf, off, len, &done) != FR_OK && reopen(o))
+		write_all(&o->f, buf, off, len, &done);
 	return done;
 }
 
 uint64_t mf_size(void *f)
 {
-	return f_size((FIL *)f);
+	return ((open_file_t *)f)->size;
 }
 
 void mf_close(void *f)
@@ -201,6 +251,10 @@ void mf_close(void *f)
 bool mf_save(const char *path, const void *buf, size_t len)
 {
 	static FIL f;	/* not on core 1's stack: a FIL is over 500 bytes */
+	static bool unclosed;	/* a failed close leaves FatFs's lock on the file */
+	if (unclosed && f_close(&f) == FR_DISK_ERR)
+		return false;
+	unclosed = false;
 	UINT n = 0;
 	/* Overwrite in place: FA_CREATE_ALWAYS frees and reallocates the file's
 	 * cluster every save, several card writes for a 256-byte XPRAM */
@@ -209,5 +263,6 @@ bool mf_save(const char *path, const void *buf, size_t len)
 	FRESULT fr = f_write(&f, buf, (UINT)len, &n);
 	if (fr == FR_OK)
 		fr = f_truncate(&f);	/* in case the file was longer */
-	return f_close(&f) == FR_OK && fr == FR_OK && n == len;
+	unclosed = f_close(&f) != FR_OK;
+	return !unclosed && fr == FR_OK && n == len;
 }

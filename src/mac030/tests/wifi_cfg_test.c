@@ -7,14 +7,6 @@
 #include "wifi_cfg.h"
 #include "files.h"
 
-/* Stub files.h for standalone test */
-void *mf_open(const char *p, bool w, bool *ro) { (void)p; (void)w; (void)ro; return NULL; }
-void mf_close(void *f) { (void)f; }
-uint64_t mf_size(void *f) { (void)f; return 0; }
-size_t mf_read(void *f, void *b, uint64_t o, size_t n) { (void)f; (void)b; (void)o; (void)n; return 0; }
-size_t mf_write(void *f, const void *b, uint64_t o, size_t n) { (void)f; (void)b; (void)o; (void)n; return 0; }
-bool mf_list(const char *d, void (*cb)(const char *, void *), void *c) { (void)d; (void)cb; (void)c; return false; }
-
 static void test_proto(void)
 {
 	esp_frame_t f;
@@ -62,10 +54,25 @@ static void test_wifi_cfg(void)
 	assert(m.listen_port == 2323);
 }
 
+/* Reading a real file, as the board does at start-up */
+static void test_load(void)
+{
+	const char *path = "build/wifi_cfg_test.txt";
+	const char *txt = "ssid = HomeNet\npass = secret123\nlisten = 2323\n";
+	assert(mf_save(path, txt, strlen(txt)));
+	mac030_wifi_cfg_t cfg;
+	assert(mac030_wifi_cfg_load(&cfg, path));
+	assert(cfg.has_wifi && strcmp(cfg.ssid, "HomeNet") == 0 && cfg.listen_port == 2323);
+	remove(path);
+	assert(!mac030_wifi_cfg_load(&cfg, path) && !cfg.has_wifi);
+	assert(strcmp(cfg.hostname, "mac-iipi") == 0);
+}
+
 int main(void)
 {
 	test_proto();
 	test_wifi_cfg();
+	test_load();
 	printf("wifi_cfg_test: ok\n");
 	return 0;
 }

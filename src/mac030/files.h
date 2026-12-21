@@ -13,7 +13,7 @@ extern "C" {
 #endif
 
 /* NULL if missing.  *read_only is true if the file is read-only or
- * want_write is false; a read-only file still opens. */
+ * want_write is false; a read-only file still opens.  read_only may be NULL. */
 void    *mf_open(const char *path, bool want_write, bool *read_only);
 size_t   mf_read(void *f, void *buf, uint64_t off, size_t len);	/* bytes read */
 size_t   mf_write(void *f, const void *buf, uint64_t off, size_t len);	/* bytes written */

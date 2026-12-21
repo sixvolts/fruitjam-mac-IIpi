@@ -105,12 +105,17 @@ bool mac030_wifi_cfg_load(mac030_wifi_cfg_t *cfg, const char *path)
 	void *f = mf_open(path, false, NULL);
 	if (!f)
 		return false;
-	char buf[1024];
-	size_t n = mf_read(f, buf, 0, sizeof buf - 1);
+	/* On the heap: core 1's whole stack is 4KB */
+	enum { MAX_TEXT = 1024 };
+	char *buf = malloc(MAX_TEXT);
+	if (buf) {
+		size_t n = mf_read(f, buf, 0, MAX_TEXT - 1);
+		buf[n] = '\0';
+		mac030_wifi_cfg_parse(cfg, buf, n);
+		free(buf);
+	}
 	mf_close(f);
-	buf[n] = '\0';
-	mac030_wifi_cfg_parse(cfg, buf, n);
-	return true;
+	return buf != NULL;
 }
 
 void mac030_wifi_cfg_apply_modem(const mac030_wifi_cfg_t *cfg, mac030_modem_t *m)

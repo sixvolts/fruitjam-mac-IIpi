@@ -907,8 +907,9 @@ static uint8_t sd_write_block(sd_card_t *pSD, const uint8_t *buffer,
     sd_spi_write(pSD, token);
 
     // write the data
-    bool ret = sd_spi_transfer(pSD, buffer, NULL, length);
-    myASSERT(ret);
+    // Mac IIpi: a transfer that timed out is a failed write (0 is no valid
+    // data response), not an assertion
+    if (!sd_spi_transfer(pSD, buffer, NULL, length)) return 0;
 
 #if SD_CRC_ENABLED
     if (crc_on) {

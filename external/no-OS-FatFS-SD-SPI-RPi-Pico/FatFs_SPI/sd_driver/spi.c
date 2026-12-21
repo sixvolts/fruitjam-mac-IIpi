@@ -118,6 +118,14 @@ bool spi_transfer(spi_t *spi_p, const uint8_t *tx, uint8_t *rx, size_t length) {
     if (!rc) {
         // If the timeout is reached the function will return false
         DBG_PRINTF("Notification wait timed out in %s\n", __FUNCTION__);
+        // Mac IIpi: stop both channels, or they could still be moving this
+        // transfer's data into the caller's buffer during a retry
+        dma_channel_cleanup(spi_p->tx_dma);
+        dma_channel_cleanup(spi_p->rx_dma);
+        dma_irqn_set_channel_enabled(spi_p->DMA_IRQ_num - DMA_IRQ_0, spi_p->rx_dma, true);
+        while (spi_is_busy(spi_p->hw_inst) || spi_is_readable(spi_p->hw_inst))
+            if (spi_is_readable(spi_p->hw_inst)) (void)spi_get_hw(spi_p->hw_inst)->dr;
+        spi_get_hw(spi_p->hw_inst)->icr = SPI_SSPICR_RORIC_BITS;
         return false;
     }
     // Shouldn't be necessary:

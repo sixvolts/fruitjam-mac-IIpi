@@ -25,6 +25,7 @@ specific language governing permissions and limitations under the License.
 //
 #include "diskio.h" /* Declarations of disk functions */
 //
+#include "pico/time.h"
 #include "hw_config.h"
 #include "my_debug.h"
 #include "sd_card.h"
@@ -86,6 +87,27 @@ static int sdrc2dresult(int sd_rc) {
     }
 }
 
+/* Mac IIpi: a transfer that fails (a CRC error, a late or missing answer) is
+ * tried again: FatFs has no retry of its own, and marks the file failed for
+ * good.  Reading or writing the same sectors again is harmless.  Each try
+ * selects the card anew.  A card that hangs can take seconds a try, so no
+ * new try starts after SD_RETRY_US. */
+#define SD_TRIES 3
+#define SD_RETRY_US 3000000u
+volatile uint32_t sd_retries, sd_failures;
+
+static bool sd_try_again(int rc, int tries, uint64_t start_us) {
+    if (rc == SD_BLOCK_DEVICE_ERROR_NONE) return false;
+    if (tries < SD_TRIES && rc != SD_BLOCK_DEVICE_ERROR_PARAMETER &&
+        rc != SD_BLOCK_DEVICE_ERROR_WRITE_PROTECTED &&
+        time_us_64() - start_us < SD_RETRY_US) {
+        sd_retries++;
+        return true;
+    }
+    sd_failures++;
+    return false;
+}
+
 /*-----------------------------------------------------------------------*/
 /* Read Sector(s)                                                        */
 /*-----------------------------------------------------------------------*/
@@ -98,7 +120,11 @@ DRESULT disk_read(BYTE pdrv,  /* Physical drive nmuber to identify the drive */
     TRACE_PRINTF(">>> %s\n", __FUNCTION__);
     sd_card_t *p_sd = sd_get_by_num(pdrv);
     if (!p_sd) return RES_PARERR;
-    int rc = p_sd->read_blocks(p_sd, buff, sector, count);
+    uint64_t start_us = time_us_64();
+    int rc, tries = 0;
+    do {
+        rc = p_sd->read_blocks(p_sd, buff, sector, count);
+    } while (sd_try_again(rc, ++tries, start_us));
     return sdrc2dresult(rc);
 }
 
@@ -116,7 +142,11 @@ DRESULT disk_write(BYTE pdrv, /* Physical drive nmuber to identify the drive */
     TRACE_PRINTF(">>> %s\n", __FUNCTION__);
     sd_card_t *p_sd = sd_get_by_num(pdrv);
     if (!p_sd) return RES_PARERR;
-    int rc = p_sd->write_blocks(p_sd, buff, sector, count);
+    uint64_t start_us = time_us_64();
+    int rc, tries = 0;
+    do {
+        rc = p_sd->write_blocks(p_sd, buff, sector, count);
+    } while (sd_try_again(rc, ++tries, start_us));
     return sdrc2dresult(rc);
 }
 
